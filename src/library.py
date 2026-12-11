@@ -64,10 +64,12 @@ class Track:
         "total_tracks",
         "bitrate",
         "has_cover",
+        "folder",
         "_title_low",
         "_artist_low",
         "_album_low",
         "_genre_low",
+        "_folder_low",
     )
 
     def __init__(
@@ -99,6 +101,11 @@ class Track:
         self._artist_low = sys.intern(self.artist.lower())
         self._album_low = sys.intern(self.album.lower())
         self._genre_low = sys.intern(self.genre.lower())
+        # Folder is derived from the file path (not stored in the metadata cache),
+        # so existing library_cache.json files remain valid. Interned because many
+        # tracks share the same directory.
+        self.folder = sys.intern(os.path.dirname(path)) if path else ""
+        self._folder_low = sys.intern(self.folder.lower())
 
     def matches_query(self, q: str) -> bool:
         return (
@@ -106,6 +113,7 @@ class Track:
             or q in self._artist_low
             or q in self._album_low
             or q in self._genre_low
+            or q in self._folder_low
             or (self.year > 0 and q in str(self.year))
         )
 
@@ -128,6 +136,11 @@ class Track:
     @property
     def _genre_key(self) -> Tuple[str, str, str]:
         return (self._genre_low, self._artist_low, self._title_low)
+
+    @property
+    def _folder_key(self) -> Tuple[str, int, str]:
+        # Group by directory, then keep on-disk album order inside each folder
+        return (self._folder_low, self.track_num, self._title_low)
 
     @property
     def _year_key(self) -> Tuple[int, str, int]:

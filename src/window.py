@@ -1,4 +1,5 @@
 from typing import Any, Dict, List, Optional, Set, Tuple
+import os
 import threading
 import gi
 gi.require_version("Gtk", "4.0")
@@ -37,6 +38,18 @@ def format_track_number(track: Track) -> str:
     return ""
 
 
+_HOME_DIR = os.path.expanduser("~")
+
+
+def format_folder(folder: str) -> str:
+    """Display form of a track's folder: abbreviate the home directory to '~'."""
+    if not folder:
+        return ""
+    if _HOME_DIR and _HOME_DIR != "~" and (folder == _HOME_DIR or folder.startswith(_HOME_DIR + os.sep)):
+        return "~" + folder[len(_HOME_DIR):]
+    return folder
+
+
 COLUMN_DEFS = [
     ("artist", "Artist", 165, True),
     ("title", "Song", 230, True),
@@ -46,6 +59,7 @@ COLUMN_DEFS = [
     ("duration", "Duration", 80, False),
     ("track_num", "Track", 95, False),
     ("bitrate", "Bit Rate", 90, False),
+    ("folder", "Folder", 220, True),
 ]
 
 
@@ -62,6 +76,7 @@ class RowItem(GObject.Object):
         duration_text: str = "",
         track_num_text: str = "",
         bitrate_text: str = "",
+        folder: str = "",
         is_folder: bool = False,
         item_index: int = -1,
         track: Optional[Track] = None,
@@ -76,6 +91,7 @@ class RowItem(GObject.Object):
         self.duration_text = duration_text
         self.track_num_text = track_num_text
         self.bitrate_text = bitrate_text
+        self.folder = folder
         self.is_folder = is_folder
         self.item_index = item_index
         self.track = track
@@ -155,6 +171,11 @@ class MoobiusWindow(Adw.ApplicationWindow):
         valid_ids = {cid for cid, _, _, _ in COLUMN_DEFS}
         saved_vis = [cid for cid in self.settings.get_strv("visible-columns") if cid in valid_ids]
         self.visible_columns: Set[str] = set(saved_vis) if saved_vis else set(valid_ids)
+        # Columns introduced after the user saved their layout (e.g. "folder") are not in
+        # their saved column-order yet; show them by default instead of silently hiding them.
+        known_ids = set(self.settings.get_strv("column-order"))
+        if saved_vis and known_ids:
+            self.visible_columns |= (valid_ids - known_ids)
 
         self.player = AudioPlayer()
         self.player.set_volume(self.settings.get_double("volume"))
@@ -370,6 +391,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         sort_menu.append("Duration", "win.sort::duration")
         sort_menu.append("Track", "win.sort::track_num")
         sort_menu.append("Bit Rate", "win.sort::bitrate")
+        sort_menu.append("Folder", "win.sort::folder")
         sort_menu.append("Reverse Order", "win.sort-reverse")
         sort_menu.append("Fit Columns to Window", "win.fit-columns-to-window")
         sort_menu.append("Reset Column Layout", "win.reset-columns")
@@ -758,6 +780,9 @@ class MoobiusWindow(Adw.ApplicationWindow):
                 va, vb = (a.track.track_num if a.track else 0), (b.track.track_num if b.track else 0)
             elif col_id == "bitrate":
                 va, vb = (a.track.bitrate if a.track else 0), (b.track.bitrate if b.track else 0)
+            elif col_id == "folder":
+                va = a.track._folder_key if a.track else (a.folder.lower(), 0, "")
+                vb = b.track._folder_key if b.track else (b.folder.lower(), 0, "")
             else:
                 va, vb = a.title.lower(), b.title.lower()
             return -1 if va < vb else (1 if va > vb else 0)
@@ -836,6 +861,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             "duration": 64,
             "track_num": 64,
             "bitrate": 72,
+            "folder": 110,
         }
         weights = {
             "artist": 1.35,
@@ -846,6 +872,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             "duration": 0.65,
             "track_num": 0.7,
             "bitrate": 0.75,
+            "folder": 1.5,
         }
 
         bases = {c.get_id(): min_widths.get(c.get_id(), 64) for c in vis_cols}
@@ -923,10 +950,13 @@ class MoobiusWindow(Adw.ApplicationWindow):
             list_item._cell_lbl = lbl
         else:
             right_align = col_id in ("year", "duration", "track_num", "bitrate")
-            lbl = Gtk.Label(xalign=1.0 if right_align else 0.0, hexpand=True, ellipsize=3)
+            # Folder paths are truncated at the start so the most specific part
+            # (artist/album directory) stays visible. 1 = Pango.EllipsizeMode.START
+            ellipsize_mode = 1 if col_id == "folder" else 3
+            lbl = Gtk.Label(xalign=1.0 if right_align else 0.0, hexpand=True, ellipsize=ellipsize_mode)
             if right_align:
                 lbl.add_css_class("numeric")
-            if col_id in ("genre", "year", "track_num", "bitrate"):
+            if col_id in ("genre", "year", "track_num", "bitrate", "folder"):
                 lbl.add_css_class("dim-label")
             box.append(lbl)
             list_item.set_child(box)
@@ -1008,8 +1038,12 @@ class MoobiusWindow(Adw.ApplicationWindow):
                 "duration": item.duration_text,
                 "track_num": item.track_num_text,
                 "bitrate": item.bitrate_text,
+                "folder": item.folder,
             }
             lbl.set_label(val_map.get(col_id, ""))
+            if col_id == "folder":
+                # Full path on hover, since the cell is usually ellipsized
+                lbl.set_tooltip_text(item.track.folder if item.track else (item.folder or None))
 
         self._sync_list_item_playback_style(list_item)
 
@@ -1282,6 +1316,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             "duration": lambda t: t.duration,
             "track_num": lambda t: t.track_num,
             "bitrate": lambda t: t.bitrate,
+            "folder": lambda t: t._folder_key,
         }.get(self.sort_field, lambda t: t._artist_chronological_key)
         return sorted(items, key=key_fn, reverse=not self.sort_asc)
 
@@ -1931,6 +1966,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
                         duration_text=format_time(track.duration),
                         track_num_text=format_track_number(track),
                         bitrate_text=f"{track.bitrate} kbps" if track.bitrate else "",
+                        folder=format_folder(track.folder),
                         is_folder=False,
                         item_index=idx,
                         track=track,

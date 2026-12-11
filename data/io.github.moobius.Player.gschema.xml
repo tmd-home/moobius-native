@@ -11,7 +11,7 @@
     </key>
     <key name="sort-field" type="s">
       <default>'artist_chronological'</default>
-      <summary>Sort field (artist_chronological, title, album, artist, genre, year, duration, track_num, bitrate)</summary>
+      <summary>Sort field (artist_chronological, title, album, artist, genre, year, duration, track_num, bitrate, folder)</summary>
     </key>
     <key name="sort-ascending" type="b">
       <default>true</default>
@@ -26,15 +26,15 @@
       <summary>Saved local MP3 folder paths</summary>
     </key>
     <key name="column-order" type="as">
-      <default>['artist', 'title', 'album', 'genre', 'year', 'duration', 'track_num', 'bitrate']</default>
+      <default>['artist', 'title', 'album', 'genre', 'year', 'duration', 'track_num', 'bitrate', 'folder']</default>
       <summary>Saved order of List View columns</summary>
     </key>
     <key name="visible-columns" type="as">
-      <default>['artist', 'title', 'album', 'genre', 'year', 'duration', 'track_num', 'bitrate']</default>
+      <default>['artist', 'title', 'album', 'genre', 'year', 'duration', 'track_num', 'bitrate', 'folder']</default>
       <summary>Visible columns in List View</summary>
     </key>
     <key name="column-widths" type="a{si}">
-      <default>{'artist': 165, 'title': 230, 'album': 175, 'genre': 115, 'year': 70, 'duration': 80, 'track_num': 95, 'bitrate': 90}</default>
+      <default>{'artist': 165, 'title': 230, 'album': 175, 'genre': 115, 'year': 70, 'duration': 80, 'track_num': 95, 'bitrate': 90, 'folder': 220}</default>
       <summary>Saved widths of List View columns</summary>
     </key>
   </schema>
