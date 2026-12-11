@@ -41,7 +41,7 @@ Moobius is built with **Python 3**, **GTK 4**, **Libadwaita 1.10** and **GStream
 
 **Playlists:** add, modify and remove custom playlists.
 
-##Added Features
+## Added Features
 **Added folder name of the song to main gui. Allow to sort songs by their folder**
 
 ## Installation
