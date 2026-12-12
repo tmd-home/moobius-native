@@ -104,7 +104,7 @@ class Track:
         # Folder is derived from the file path (not stored in the metadata cache),
         # so existing library_cache.json files remain valid. Interned because many
         # tracks share the same directory.
-        self.folder = sys.intern(os.path.dirname(path)) if path else ""
+        self.folder = sys.intern(os.path.basename(os.path.dirname(path))) if path else ""
         self._folder_low = sys.intern(self.folder.lower())
 
     def matches_query(self, q: str) -> bool:
