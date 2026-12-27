@@ -23,8 +23,8 @@ flatpak-builder --force-clean --user --install-deps-from=flathub \
   --repo=.flatpak-repo .flatpak-build \
   build-aux/flatpak/io.github.moobius.Player.yml
 
-flatpak build-bundle .flatpak-repo moobius-1.0.0-x86_64.flatpak io.github.moobius.Player
-flatpak install --user -y moobius-1.0.0-x86_64.flatpak
+flatpak build-bundle .flatpak-repo moobius-3.2.0.2-x86_64.flatpak io.github.moobius.Player
+flatpak install --user -y moobius-3.2.0.2-x86_64.flatpak
 flatpak run io.github.moobius.Player
 ```
 
