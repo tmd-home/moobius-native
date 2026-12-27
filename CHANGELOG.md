@@ -1,14 +1,11 @@
 # Changelog
 
-## v51 (Library state bugs)
-- **Library State Snapshots:** library state bug fixing, library snapshots are still not saving correctly
-- changed default window size and default volume level
-
 ## v50 (Flatpak Manifest Path, GSchema Defaults, Desktop Comment & About Dialog)
 - **Script amendments(`build-flatpak.sh`, `io.github.moobius.Player.gschema.xml`, `io.github.moobius.Player.desktop.in`, `main.py`)**
 
 ## v49 (Persist Library State Snapshot on Close)
-- **Library State Snapshots:** library state bug fixing, library snapshots are not saving correctly
+- **Library State Snapshot (`src/library.py`):** Added `save_library_state()`, `load_library_state()`, and `clear_library_state()`, storing the exact in-memory library in `moobius/library_state.json` under `GLib.get_user_data_dir()`.
+- **Save on Close & Restore on Startup (`src/window.py`):** `_on_close_request()` now saves the current library state on exit (or marks it cleared if empty), and `_schedule_initial_library_load()` restores that exact snapshot on launch instead of re-scanning folders.
 
 ## v48 (Mini-Player Spacebar Toggle, Ctrl+A Select All & Artist Multi-Selection)
 - **Startup Scan (`src/window.py`):** Disabled XDG Music directory fallback in `_schedule_initial_library_load()`.

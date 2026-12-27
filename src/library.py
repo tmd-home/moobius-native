@@ -578,72 +578,17 @@ def save_library_state(tracks: List[Track]) -> None:
     sf = _library_state_path()
     try:
         sf.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "tracks": {},
-            "excluded_paths": [],
-        }
+        payload = {}
         for t in tracks:
             try:
                 st = os.stat(t.path)
                 mtime_ns, size = st.st_mtime_ns, st.st_size
             except OSError:
                 mtime_ns, size = 0, 0
-            payload["tracks"][t.path] = t.to_cache_list(mtime_ns, size)
+            payload[t.path] = t.to_cache_list(mtime_ns, size)
         sf.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
-
-
-def save_library_state_with_exclusions(tracks: List[Track], excluded_paths: Set[str]) -> None:
-    sf = _library_state_path()
-    try:
-        sf.parent.mkdir(parents=True, exist_ok=True)
-        track_map = {}
-        for t in tracks:
-            try:
-                st = os.stat(t.path)
-                mtime_ns, size = st.st_mtime_ns, st.st_size
-            except OSError:
-                mtime_ns, size = 0, 0
-            track_map[t.path] = t.to_cache_list(mtime_ns, size)
-        payload = {
-            "tracks": track_map,
-            "excluded_paths": sorted(excluded_paths),
-        }
-        sf.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    except Exception:
-        pass
-
-
-def load_library_state_with_exclusions() -> Tuple[List[Track], Set[str]]:
-    sf = _library_state_path()
-    try:
-        if not sf.is_file():
-            return [], set()
-        raw = json.loads(sf.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return [], set()
-        if "tracks" in raw and isinstance(raw["tracks"], dict):
-            track_entries = raw["tracks"]
-            excluded = {str(p) for p in raw.get("excluded_paths", []) if isinstance(p, str)}
-        else:
-            # Backwards compatibility with v49 flat dict format
-            track_entries = raw
-            excluded = set()
-        tracks: List[Track] = []
-        for path, entry in track_entries.items():
-            if path in excluded:
-                continue
-            if os.path.isfile(path):
-                try:
-                    tracks.append(Track.from_cache_entry(path, entry))
-                except Exception:
-                    continue
-        if tracks:
-            populate_album_track_totals(tracks)
-        return tracks, excluded
-    except Exception:
-        return [], set()
 
 
 def load_library_state() -> List[Track]:

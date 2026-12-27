@@ -63,7 +63,7 @@
     <mediatype>audio/mpeg</mediatype>
   </provides>
   <releases>
-    <release version="3.2.0.4" date="2026-12-25">
+    <release version="3.2.0.3" date="2026-12-25">
       <description>
         <p>This release adds a mini-player - use keyboard shortcut Ctrl + M to launch or exit the mini-player, as well as UI refinements and performance optimisations.</p>
       </description>
