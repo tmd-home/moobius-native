@@ -62,11 +62,9 @@ class MoobiusApplication(Adw.Application):
         dialog = Adw.AboutDialog(
             application_name="Moobius",
             application_icon="io.github.moobius.Player",
-            developer_name="Moobian",
-            website="https://github.com/moobian/moobius-native",
-            issue_url="https://github.com/moobian/moobius-native/issues",
-            version="3.2.0.3",
-            comments="A Nautilus-inspired offline music player for GNOME.",
+            developer_name="Moobius Contributors",
+            version=self.version,
+            comments="Nautilus-inspired offline MP3 music player built with GTK 4 and Libadwaita 1.10.",
             license_type=Gtk.License.GPL_3_0,
         )
         dialog.present(self.props.active_window)

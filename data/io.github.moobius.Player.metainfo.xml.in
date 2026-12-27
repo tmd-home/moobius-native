@@ -4,68 +4,28 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Moobius</name>
-  <summary>A Nautilus-inspired offline music player for GNOME.</summary>
+  <summary>Nautilus-inspired offline MP3 music player for GNOME 51</summary>
   <description>
     <p>
-      Moobius is an offline music player inspired by GNOME Files (Nautilus) and is designed to blend into the natural GNOME experience.
+      Moobius is a fast, 100% offline MP3 music player modeled directly after GNOME Files (Nautilus)
+      using GTK 4 and Libadwaita 1.10. Browse your local music library like folders and files across
+      All Songs, Albums, Artists, Years, and your live Play Queue.
     </p>
     <ul>
-      <li>GNOME Nautilus-style interface</li>
-      <li>View modes: List, Albums grid, Artists list, Artists album grid</li>
-      <li>Chronological album by artist sorting by default</li>
-      <li>Album cover-art cards</li>
-      <li>Mini-player - use Ctrl + M to launch or exit mini-player</li>
+      <li>Nautilus-authentic pathbar, sidebar navigation, and Adwaita Light/Dark styling</li>
+      <li>Ultra-compact text-only List View with sticky sortable, resizable, reorderable, and toggleable columns (Artist, Song, Album, Genre, Year, Duration, Track Number, Bit Rate)</li>
+      <li>Live Now Playing album art card directly beneath Play Queue in the sidebar</li>
       <li>Offline ID3v1/ID3v2 metadata and embedded cover art extraction</li>
-      <li>Playlists: add, remove and edit</li>
     </ul>
   </description>
-
-  <url type="homepage">https://github.com/moobian/moobius-player</url>
-  <url type="bugtracker">https://github.com/moobian/moobius-player/issues</url>
-
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-list-view.png</image>
-      <caption>The main Moobius list view</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-albums-grid</image>
-      <caption>Albums view grid: sourced from track metadata, sorted by Artist Chronological.</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-artists-list</image>
-      <caption>Artist list view: medium sized text, alphabetically sorted.</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-artists-album-grid.png</image>
-      <caption>Artists albums view grid: album cards for the artist, sorted by Artist Chronological.</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-now-playing-double-click.png</image>
-      <caption>Now Playing cover-art drill-down: expands to album view with cover art and metadata.</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-search-01-list.png</image>
-      <caption>Search bar: local and native search only, in Songs list view.</caption>
-    </screenshot>        
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-search-02-album-grid.png</image>
-      <caption>Search bar: local and native search only, in Albums grid view.</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-mini-player.png</image>
-      <caption>Mini-player: minimal and blends into the GNOME experience.</caption>
-    </screenshot>     
-  </screenshots>
-
   <launchable type="desktop-id">io.github.moobius.Player.desktop</launchable>
   <provides>
     <mediatype>audio/mpeg</mediatype>
   </provides>
   <releases>
-    <release version="3.2.0.3" date="2026-12-25">
+    <release version="1.0.0" date="2026-11-27">
       <description>
-        <p>This release adds a mini-player - use keyboard shortcut Ctrl + M to launch or exit the mini-player, as well as UI refinements and performance optimisations.</p>
+        <p>GNOME 51 release with ultra-compact GtkColumnView, column visibility toggles, and sticky sorting headers.</p>
       </description>
     </release>
   </releases>
