@@ -1758,7 +1758,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         try:
             files = dialog.open_multiple_finish(result)
             paths = [files.get_item(i).get_path() for i in range(files.get_n_items())]
-            self.import_paths([p for p in paths if p], persist=True, background=True)
+            self.import_paths([p for p in paths if p], persist=False, background=True)
         except Exception:
             pass
 

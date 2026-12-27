@@ -1,25 +1,17 @@
 # Changelog
 
-## v52 (Merge Metadata Cache & Persist File Imports)
-- **Metadata Cache Persistence (`src/library.py`):** Updated `save_metadata_cache()` to merge new entries into the existing `library_cache.json` instead of overwriting it with only the latest scan's subset.
-- **File Import Persistence (`src/window.py`):** Updated `_on_files_chosen()` to pass `persist=True` so manually chosen audio files are recorded in `music-folders`.
-
-## v51 (Persist Removed Tracks Across Restarts)
-- **Excluded Paths in Snapshot (`src/library.py`):** Added `save_library_state_with_exclusions()` and `load_library_state_with_exclusions()` to persist `excluded_paths` alongside `tracks` in `library_state.json` (backwards-compatible with v49 snapshots).
-- **Session Removal Persistence (`src/window.py`):** Tracked removed paths in `self._excluded_paths`, filtered them out during `_consume_scanned_batch()`, cleared exclusions for re-imported files/folders, and saved them on close.
+## v51 (Library state bugs)
+- **Library State Snapshots:** library state bug fixing, library snapshots are still not saving correctly
+- changed default window size and default volume level
 
 ## v50 (Flatpak Manifest Path, GSchema Defaults, Desktop Comment & About Dialog)
-- **Flatpak Build Script (`build-aux/flatpak/build-flatpak.sh`):** Updated `MANIFEST` to `"${APP_ID}.yml"`.
-- **GSchema Defaults (`data/io.github.moobius.Player.gschema.xml`):** Updated defaults to `window-width` `900`, `window-height` `560`, and `volume` `0.05`.
-- **Desktop Entry (`data/io.github.moobius.Player.desktop.in`):** Updated `Comment` to `Music with a GNOME Files-inspired interface`.
-- **About Dialog (`src/main.py`):** Updated developer name to `Moobian`, added GitHub website and issue URL, set version to `3.2.0.3`, and updated comments.
+- **Script amendments(`build-flatpak.sh`, `io.github.moobius.Player.gschema.xml`, `io.github.moobius.Player.desktop.in`, `main.py`)**
 
 ## v49 (Persist Library State Snapshot on Close)
-- **Library State Snapshot (`src/library.py`):** Added `save_library_state()`, `load_library_state()`, and `clear_library_state()`, storing the exact in-memory library in `moobius/library_state.json` under `GLib.get_user_data_dir()`.
-- **Save on Close & Restore on Startup (`src/window.py`):** `_on_close_request()` now saves the current library state on exit (or marks it cleared if empty), and `_schedule_initial_library_load()` restores that exact snapshot on launch instead of re-scanning folders.
+- **Library State Snapshots:** library state bug fixing, library snapshots are not saving correctly
 
 ## v48 (Mini-Player Spacebar Toggle, Ctrl+A Select All & Artist Multi-Selection)
-- **Startup Scan (`src/window.py`):** Disabled the XDG Music directory fallback in `_schedule_initial_library_load()` so only folders in `music-folders` are loaded on startup.
+- **Startup Scan (`src/window.py`):** Disabled XDG Music directory fallback in `_schedule_initial_library_load()`.
 - **Mini-Player Spacebar Play/Pause (`src/window.py`):** Added a `space` shortcut in `MiniPlayerWindow` to toggle play/pause and updated the play/pause button tooltip to `Play / Pause (Space)`.
 - **Select All (`src/window.py`):** Added `win.select-all` bound to `Ctrl+A` (`<Primary>a`) to select all songs, albums, artists, or album-detail rows in the active view.
 - **Artist Multi-Selection & Removal (`src/window.py`):** Switched `artist_list_selection` to `Gtk.MultiSelection`, added right-click context menu support for artists, and updated `_remove_selected_from_library()` to remove selected artists' tracks.

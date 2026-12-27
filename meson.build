@@ -1,6 +1,6 @@
 project(
   'moobius',
-  version: '3.2.0.5',
+  version: '3.2.0.4',
   meson_version: '>= 1.1.0',
   default_options: [
     'warning_level=2',
