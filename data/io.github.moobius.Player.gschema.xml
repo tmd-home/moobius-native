@@ -2,11 +2,11 @@
 <schemalist gettext-domain="moobius">
   <schema id="io.github.moobius.Player" path="/io/github/moobius/Player/">
     <key name="window-width" type="i">
-      <default>1180</default>
+      <default>900</default>
       <summary>Default window width</summary>
     </key>
     <key name="window-height" type="i">
-      <default>720</default>
+      <default>560</default>
       <summary>Default window height</summary>
     </key>
     <key name="sort-field" type="s">
@@ -18,7 +18,7 @@
       <summary>Sort direction</summary>
     </key>
     <key name="volume" type="d">
-      <default>0.85</default>
+      <default>0.05</default>
       <summary>Playback volume (0.0 to 1.0)</summary>
     </key>
     <key name="music-folders" type="as">

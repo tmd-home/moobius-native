@@ -19,6 +19,7 @@ from .library import (
     GRID_TEXTURE_CACHE,
     DEFAULT_TEXTURE_CACHE,
     clear_metadata_cache,
+    save_metadata_cache,
     is_library_cleared,
     set_library_cleared,
     load_playlists,
@@ -272,7 +273,7 @@ class MiniPlayerWindow(Gtk.Window):
         self.prev_btn.connect("clicked", lambda *_: self.play_previous())
 
         init_icon = "media-playback-pause-symbolic" if self.player.is_playing else "media-playback-start-symbolic"
-        self.play_btn = Gtk.Button(icon_name=init_icon, tooltip_text="Play / Pause (Space)")
+        self.play_btn = Gtk.Button(icon_name=init_icon, tooltip_text="Play / Pause")
         self.play_btn.add_css_class("suggested-action")
         self.play_btn.add_css_class("circular")
         self.play_btn.add_css_class("mini-player-play-btn")
@@ -434,12 +435,6 @@ class MiniPlayerWindow(Gtk.Window):
             Gtk.Shortcut.new(
                 Gtk.ShortcutTrigger.parse_string("<Primary>m"),
                 Gtk.CallbackAction.new(lambda *_: (self.close(), True)[1]),
-            )
-        )
-        shortcut_ctrl.add_shortcut(
-            Gtk.Shortcut.new(
-                Gtk.ShortcutTrigger.parse_string("space"),
-                Gtk.CallbackAction.new(lambda *_: (self.player.toggle_play_pause(), True)[1]),
             )
         )
         self.add_controller(shortcut_ctrl)
@@ -722,6 +717,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         menu.append_section("Visible Columns", col_sec)
 
         reset_sec = Gio.Menu()
+        reset_sec.append("Fit Columns to Window", "win.fit-columns-to-window")
         reset_sec.append("Reset Column Layout", "win.reset-columns")
         menu.append_section(None, reset_sec)
         return menu
@@ -740,8 +736,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
         menu = Gio.Menu()
         menu.append("Add Music files", "win.open-files")
         menu.append("Add Music folder", "win.open-folder")
-        menu.append("Remove from Moobius Library", "win.remove-from-library")
-        menu.append("Clear Moobius Library", "win.clear-library")
+        menu.append("Remove from Library", "win.remove-from-library")
+        menu.append("Clear Library", "win.clear-library")
         menu.append("Mini Player", "win.mini-player")
         menu.append("About Moobius", "app.about")
         menu.append("Quit", "app.quit")
@@ -1067,7 +1063,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.prev_btn = Gtk.Button(icon_name="media-skip-backward-symbolic", tooltip_text="Previous Track")
         self.prev_btn.connect("clicked", lambda *_: self.play_previous())
 
-        self.play_btn = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Play / Pause (Space)")
+        self.play_btn = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Play / Pause")
         self.play_btn.add_css_class("suggested-action")
         self.play_btn.add_css_class("circular")
         self.play_btn.connect("clicked", lambda *_: self.player.toggle_play_pause())
@@ -1670,6 +1666,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
             app.set_accels_for_action("win.focus-search", ["<Primary>f"])
             app.set_accels_for_action("win.mini-player", ["<Primary>m"])
             app.set_accels_for_action("win.select-all", ["<Primary>a"])
+            app.set_accels_for_action("win.remove-from-library", ["Delete"])
+
 
     def _schedule_initial_library_load(self) -> bool:
         if is_library_cleared():
@@ -1690,6 +1688,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             if added:
                 populate_album_track_totals(self.tracks)
         if added:
+            self._save_library_cache_now()
             self._refresh_view()
 
     def import_paths(self, paths: List[str], persist: bool = True, background: bool = False):
@@ -2771,8 +2770,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
     def _setup_context_menus(self):
         self._item_ctx_menu = Gio.Menu()
-        self._item_ctx_menu.append("Remove from Moobius Library", "win.remove-from-library")
-        self._item_ctx_menu.append("Clear Moobius Library", "win.clear-library")
+        self._item_ctx_menu.append("Remove from Library", "win.remove-from-library")
+        self._item_ctx_menu.append("Clear Library", "win.clear-library")
         self._item_ctx_popover = Gtk.PopoverMenu.new_from_model(self._item_ctx_menu)
         self._item_ctx_popover.set_has_arrow(False)
 
@@ -2970,13 +2969,26 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if changed_pl:
             self._save_playlists_now()
 
+        self._save_library_cache_now()
         clear_texture_cache()
         self._refresh_view()
+
+    def _save_library_cache_now(self):
+        cache = {}
+        with self._scan_lock:
+            tracks_snapshot = list(self.tracks)
+        for t in tracks_snapshot:
+            try:
+                st = os.stat(t.path)
+                cache[t.path] = t.to_cache_list(st.st_mtime_ns, st.st_size)
+            except Exception:
+                pass
+        save_metadata_cache(cache)
 
     def _prompt_clear_library(self):
         dialog = Adw.MessageDialog(
             transient_for=self,
-            heading="Clear Moobius Library?",
+            heading="Clear Library?",
             body="This removes all scanned tracks from the library and clears the metadata cache. Your audio files on disk are not deleted.",
         )
         dialog.add_response("cancel", "Cancel")

@@ -1,5 +1,14 @@
 # Changelog
 
+## v49 (Immediate Library Save, Default Settings & Metadata Updates)
+- **Shortcuts & Menu Labels (`src/window.py`):** removed `Space` to Play/Pause in `MoobiusWindow` using `Gtk.ShortcutController` (matching `MiniPlayerWindow`), bound `Delete` to `win.remove-from-library` due to tab cycle conflicts, renamed **Remove from Moobius Library** to **Remove from Library**, and renamed **Clear Moobius Library** to **Clear Library**.
+- **Column Header Menu (`src/window.py`):** Added **Fit Columns to Window** (`win.fit-columns-to-window`) directly above **Reset Column Layout** in the Visible Columns right-click context menu.
+- **Immediate Library Persistence (`src/window.py`):** Added `_save_library_cache_now()` and invoked it on track additions (`_consume_scanned_batch`) and removals (`_remove_paths_from_library`) so `library_cache.json` stays synced immediately after any change.
+- **Flatpak Build Script (`build-aux/flatpak/build-flatpak.sh`):** Updated `MANIFEST` to `${APP_ID}.yml`.
+- **GSettings Defaults (`data/io.github.moobius.Player.gschema.xml`):** Updated `window-width` to `900`, `window-height` to `560`, and `volume` to `0.05`.
+- **Desktop & Localization (`data/io.github.moobius.Player.desktop.in`, `po/en.po`):** Updated the desktop `Comment`, bumped `Project-Id-Version` to `moobius 3.2.0.2`, set `Report-Msgid-Bugs-To`, `PO-Revision-Date`, and `Last-Translator`.
+- **About Dialog (`src/main.py`):** Updated developer name, website, issue URL, version (`3.2.0.2`), and comments.
+
 ## v48 (Mini-Player Spacebar Toggle, Ctrl+A Select All & Artist Multi-Selection)
 - **Startup Scan (`src/window.py`):** Disabled the XDG Music directory fallback in `_schedule_initial_library_load()` so only folders in `music-folders` are loaded on startup.
 - **Mini-Player Spacebar Play/Pause (`src/window.py`):** Added a `space` shortcut in `MiniPlayerWindow` to toggle play/pause and updated the play/pause button tooltip to `Play / Pause (Space)`.
