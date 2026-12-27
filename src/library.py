@@ -569,59 +569,6 @@ def scan_paths_for_audio(
 scan_paths_for_mp3 = scan_paths_for_audio
 
 
-def _library_state_path() -> Path:
-    data_root = GLib.get_user_data_dir() or os.path.expanduser("~/.local/share")
-    return Path(data_root) / "moobius" / "library_state.json"
-
-
-def save_library_state(tracks: List[Track]) -> None:
-    sf = _library_state_path()
-    try:
-        sf.parent.mkdir(parents=True, exist_ok=True)
-        payload = {}
-        for t in tracks:
-            try:
-                st = os.stat(t.path)
-                mtime_ns, size = st.st_mtime_ns, st.st_size
-            except OSError:
-                mtime_ns, size = 0, 0
-            payload[t.path] = t.to_cache_list(mtime_ns, size)
-        sf.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-    except Exception:
-        pass
-
-
-def load_library_state() -> List[Track]:
-    sf = _library_state_path()
-    try:
-        if not sf.is_file():
-            return []
-        raw = json.loads(sf.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return []
-        tracks: List[Track] = []
-        for path, entry in raw.items():
-            if os.path.isfile(path):
-                try:
-                    tracks.append(Track.from_cache_entry(path, entry))
-                except Exception:
-                    continue
-        if tracks:
-            populate_album_track_totals(tracks)
-        return tracks
-    except Exception:
-        return []
-
-
-def clear_library_state() -> None:
-    sf = _library_state_path()
-    try:
-        if sf.is_file():
-            sf.unlink()
-    except Exception:
-        pass
-
-
 def get_default_music_dir() -> Optional[str]:
     music_dir = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
     if music_dir and os.path.isdir(music_dir):

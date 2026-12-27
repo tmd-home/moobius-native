@@ -21,9 +21,6 @@ from .library import (
     clear_metadata_cache,
     is_library_cleared,
     set_library_cleared,
-    save_library_state,
-    load_library_state,
-    clear_library_state,
     load_playlists,
     save_playlists,
 )
@@ -1677,14 +1674,6 @@ class MoobiusWindow(Adw.ApplicationWindow):
     def _schedule_initial_library_load(self) -> bool:
         if is_library_cleared():
             return False
-        restored = load_library_state()
-        if restored:
-            with self._scan_lock:
-                self.tracks = restored
-                self._track_path_set = {t.path for t in restored}
-                populate_album_track_totals(self.tracks)
-            self._refresh_view()
-            return False
         saved = list(self.settings.get_strv("music-folders"))
         if saved:
             self.import_paths(saved, persist=False, background=True)
@@ -3013,7 +3002,6 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self._displayed_tracks.clear()
         set_library_cleared(True)
         self.settings.set_strv("music-folders", [])
-        clear_library_state()
         clear_metadata_cache()
         clear_texture_cache()
         self.np_title_lbl.set_label("No Track Playing")
@@ -3030,13 +3018,5 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self._save_column_state()
         if not self._switching_to_mini_player:
             self.player.stop()
-            with self._scan_lock:
-                tracks_snapshot = list(self.tracks)
-            if tracks_snapshot:
-                set_library_cleared(False)
-                save_library_state(tracks_snapshot)
-            else:
-                clear_library_state()
-                set_library_cleared(True)
         clear_texture_cache()
         return False

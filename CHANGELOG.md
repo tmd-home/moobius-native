@@ -1,9 +1,5 @@
 # Changelog
 
-## v49 (Persist Library State Snapshot on Close)
-- **Library State Snapshot (`src/library.py`):** Added `save_library_state()`, `load_library_state()`, and `clear_library_state()`, storing the exact in-memory library in `moobius/library_state.json` under `GLib.get_user_data_dir()`.
-- **Save on Close & Restore on Startup (`src/window.py`):** `_on_close_request()` now saves the current library state on exit (or marks it cleared if empty), and `_schedule_initial_library_load()` restores that exact snapshot on launch instead of re-scanning folders.
-
 ## v48 (Mini-Player Spacebar Toggle, Ctrl+A Select All & Artist Multi-Selection)
 - **Startup Scan (`src/window.py`):** Disabled the XDG Music directory fallback in `_schedule_initial_library_load()` so only folders in `music-folders` are loaded on startup.
 - **Mini-Player Spacebar Play/Pause (`src/window.py`):** Added a `space` shortcut in `MiniPlayerWindow` to toggle play/pause and updated the play/pause button tooltip to `Play / Pause (Space)`.
