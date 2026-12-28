@@ -1,7 +1,18 @@
 # Changelog
 
+## v50 (Crossfader View Menu & Dual-Playbin Crossfade Playback)
+- **Compact Transport Mode Controls (`src/window.py`, `data/style.css`):** Moved the Crossfader button into `mode_box` alongside Repeat Album, Repeat Track, and Shuffle, reduced `mode_box` spacing to `1px`, and tightened `.transport-mode-btn` horizontal padding so the track scrub slider gets more width.
+- **Now-Playing Card Crossfade Fix (`src/window.py`):** Replaced `self.rolling_label.set_track_info(...)` with `self._update_now_playing_card(track)` in `MoobiusWindow._play_next_with_crossfade()`.
+- **Crossfade Trigger Fix (`src/window.py`):** Moved the crossfade trigger out of `MiniPlayerWindow._on_player_position()` into `MoobiusWindow._on_player_position()` and updated `rolling_label` during `_play_next_with_crossfade()`.
+- **Crossfade Bus & Playbin Fix (`src/player.py`):** Assigned unique names (`moobius-playbin-N`) to each `playbin` instance via `_create_playbin()` and detached the outgoing bus signal watch (`_detach_bus()`) when tearing down `_fade_playbin`.
+- **Crossfader Menu (`src/window.py`):** Added a Crossfader menu button and popover slider between Shuffle and Volume supporting discrete intervals of `0` (Off), `4s`, `8s`, and `12s`, persisted via GSettings.
+- **Styling (`data/style.css`):** Matched `.crossfade-control-scale` trough thickness and slider handle size to `.volume-control-scale`.
+- **Audio Crossfading (`src/player.py`):** Implemented dual-`playbin` smooth volume crossfading via `crossfade_to()`, triggered automatically before track end when crossfade is enabled.
+- **GSettings (`data/io.github.moobius.Player.gschema.xml`):** Added `crossfade-seconds` integer key (default `0`).
+
 ## v49 (Immediate Library Save, Default Settings & Metadata Updates)
-- **Shortcuts & Menu Labels (`src/window.py`):** removed `Space` to Play/Pause in `MoobiusWindow` using `Gtk.ShortcutController` (matching `MiniPlayerWindow`), bound `Delete` to `win.remove-from-library` due to tab cycle conflicts, renamed **Remove from Moobius Library** to **Remove from Library**, and renamed **Clear Moobius Library** to **Clear Library**.
+- **Play/Pause Button & Shortcut (`src/window.py`):** Removed the `space` shortcut binding for Play/Pause from both `MoobiusWindow` and `MiniPlayerWindow`, and changed both button tooltips to `Play / Pause`.
+- **Shortcuts & Menu Labels (`src/window.py`):** Bound `Space` to Play/Pause in `MoobiusWindow` using `Gtk.ShortcutController` (matching `MiniPlayerWindow`), bound `Delete` to `win.remove-from-library`, renamed **Remove from Moobius Library** to **Remove from Library**, and renamed **Clear Moobius Library** to **Clear Library**.
 - **Column Header Menu (`src/window.py`):** Added **Fit Columns to Window** (`win.fit-columns-to-window`) directly above **Reset Column Layout** in the Visible Columns right-click context menu.
 - **Immediate Library Persistence (`src/window.py`):** Added `_save_library_cache_now()` and invoked it on track additions (`_consume_scanned_batch`) and removals (`_remove_paths_from_library`) so `library_cache.json` stays synced immediately after any change.
 - **Flatpak Build Script (`build-aux/flatpak/build-flatpak.sh`):** Updated `MANIFEST` to `${APP_ID}.yml`.

@@ -4,7 +4,7 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Moobius</name>
-  <summary>Nautilus-inspired offline MP3 music player for GNOME 51</summary>
+  <summary>Music with a GNOME Files-inspired interface</summary>
   <description>
     <p>
       Moobius is a fast, 100% offline MP3 music player modeled directly after GNOME Files (Nautilus)
@@ -23,7 +23,7 @@
     <mediatype>audio/mpeg</mediatype>
   </provides>
   <releases>
-    <release version="3.2.0.2" date="2026-11-25">
+    <release version="3.2.0.3" date="2026-11-27">
       <description>
         <p>GNOME 51 release with ultra-compact GtkColumnView, column visibility toggles, and sticky sorting headers.</p>
       </description>

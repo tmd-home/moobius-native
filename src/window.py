@@ -496,7 +496,7 @@ class MiniPlayerWindow(Gtk.Window):
         track = self.player.current_track
         if track is not None:
             self.active_track_path = track.path
-            self.rolling_label.set_track_info(track.artist, track.title, track.album)
+            self._update_now_playing_card(track)
 
     def _on_player_position(self, _player, pos: float, dur: float):
         self._last_pos = pos
@@ -693,6 +693,11 @@ class MoobiusWindow(Adw.ApplicationWindow):
         else:
             self.player = AudioPlayer()
             self.player.set_volume(self.settings.get_double("volume"))
+        saved_cf = int(self.settings.get_int("crossfade-seconds"))
+        self.crossfade_seconds = min((0, 4, 8, 12), key=lambda v: abs(v - saved_cf))
+        self._crossfade_triggered_for_path: Optional[str] = None
+        if hasattr(self.player, "set_crossfade_seconds"):
+            self.player.set_crossfade_seconds(self.crossfade_seconds)
 
         self._sig_state = self.player.connect("state-changed", self._on_player_state_changed)
         self._sig_pos = self.player.connect("position-updated", self._on_player_position)
@@ -1097,7 +1102,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.duration_lbl.add_controller(duration_click)
         transport.append(self.duration_lbl)
 
-        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
         mode_box.set_valign(Gtk.Align.CENTER)
 
         self.repeat_album_btn = Gtk.ToggleButton(
@@ -1127,6 +1132,41 @@ class MoobiusWindow(Adw.ApplicationWindow):
         mode_box.append(self.repeat_album_btn)
         mode_box.append(self.repeat_track_btn)
         mode_box.append(self.shuffle_btn)
+
+        self.crossfade_btn = Gtk.MenuButton(
+            icon_name="media-playlist-consecutive-symbolic",
+            tooltip_text="Crossfade: Off" if self.crossfade_seconds == 0 else f"Crossfade: {self.crossfade_seconds}s",
+        )
+        self.crossfade_btn.add_css_class("flat")
+        self.crossfade_btn.add_css_class("transport-mode-btn")
+
+        cf_popover = Gtk.Popover()
+        cf_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        cf_box.set_margin_top(10)
+        cf_box.set_margin_bottom(10)
+        cf_box.set_margin_start(12)
+        cf_box.set_margin_end(12)
+
+        self.crossfade_lbl = Gtk.Label(
+            label="Crossfade: Off" if self.crossfade_seconds == 0 else f"Crossfade: {self.crossfade_seconds}s",
+            xalign=0.0,
+        )
+        self.crossfade_lbl.add_css_class("caption-heading")
+        cf_box.append(self.crossfade_lbl)
+
+        self.crossfade_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 12, 4)
+        self.crossfade_scale.add_css_class("crossfade-control-scale")
+        self.crossfade_scale.set_draw_value(False)
+        self.crossfade_scale.set_size_request(140, -1)
+        for mark in (0, 4, 8, 12):
+            self.crossfade_scale.add_mark(mark, Gtk.PositionType.BOTTOM, "Off" if mark == 0 else f"{mark}s")
+        self.crossfade_scale.set_value(self.crossfade_seconds)
+        self.crossfade_scale.connect("value-changed", self._on_crossfade_changed)
+        cf_box.append(self.crossfade_scale)
+
+        cf_popover.set_child(cf_box)
+        self.crossfade_btn.set_popover(cf_popover)
+        mode_box.append(self.crossfade_btn)
         transport.append(mode_box)
 
         transport.append(Gtk.Image.new_from_icon_name("audio-volume-high-symbolic"))
@@ -2672,10 +2712,67 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if not self._seeking and dur > 0:
             self.scrub_scale.set_range(0, dur)
             self.scrub_scale.set_value(pos)
+        cf = getattr(self, "crossfade_seconds", 0)
+        cur_path = self.player.current_track.path if self.player.current_track else None
+        if (
+            cf > 0
+            and cur_path
+            and cur_path != self._crossfade_triggered_for_path
+            and dur > cf + 2
+            and (dur - pos) <= cf
+            and len(self.queue) > 1
+        ):
+            self._crossfade_triggered_for_path = cur_path
+            self._play_next_with_crossfade(cf)
 
     def _on_scrub_change_value(self, _scale, _scroll, value: float):
         self.player.seek(value)
         return False
+
+    def _on_crossfade_changed(self, scale):
+        raw = scale.get_value()
+        snapped = min((0, 4, 8, 12), key=lambda v: abs(v - raw))
+        if snapped != raw:
+            scale.set_value(snapped)
+            return
+        self.crossfade_seconds = snapped
+        self.settings.set_int("crossfade-seconds", snapped)
+        label_text = "Crossfade: Off" if snapped == 0 else f"Crossfade: {snapped}s"
+        self.crossfade_lbl.set_label(label_text)
+        self.crossfade_btn.set_tooltip_text(label_text)
+        self.player.set_crossfade_seconds(snapped)
+
+    def _play_next_with_crossfade(self, duration: float):
+        if not self.queue:
+            return
+        next_idx = None
+        if self.repeat_mode == "track" and 0 <= self.queue_index < len(self.queue):
+            next_idx = self.queue_index
+        elif self.shuffle_enabled:
+            import random
+            pool = (
+                self._album_indices_in_queue(self.queue[self.queue_index])
+                if (self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue))
+                else list(range(len(self.queue)))
+            )
+            candidates = [i for i in pool if i != self.queue_index] or pool
+            next_idx = random.choice(candidates)
+        elif self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue):
+            alb_indices = self._album_indices_in_queue(self.queue[self.queue_index])
+            if self.queue_index in alb_indices:
+                pos = alb_indices.index(self.queue_index)
+                next_idx = alb_indices[(pos + 1) % len(alb_indices)]
+        elif self.queue_index + 1 < len(self.queue):
+            next_idx = self.queue_index + 1
+
+        if next_idx is not None and 0 <= next_idx < len(self.queue):
+            self.queue_index = next_idx
+            track = self.queue[next_idx]
+            self.active_track_path = track.path
+            self._crossfade_triggered_for_path = None
+            self._update_now_playing_card(track)
+            self.player.crossfade_to(track, duration)
+            self._update_now_playing_badge()
 
     def _on_volume_changed(self, scale):
         val = scale.get_value()

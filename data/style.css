@@ -154,9 +154,9 @@ columnview header button:hover {
 }
 
 .transport-mode-btn {
-  min-height: 28px;
-  min-width: 28px;
-  padding: 2px 6px;
+  min-height: 26px;
+  min-width: 24px;
+  padding: 2px 3px;
   border-radius: 6px;
 }
 
@@ -174,8 +174,10 @@ columnview header button:hover {
 
 scale.track-scrub-scale trough,
 scale.volume-control-scale trough,
+scale.crossfade-control-scale trough,
 scale.track-scrub-scale trough highlight,
-scale.volume-control-scale trough highlight {
+scale.volume-control-scale trough highlight,
+scale.crossfade-control-scale trough highlight {
   min-height: 3px;
 }
 
@@ -185,7 +187,8 @@ scale.track-scrub-scale slider {
   margin: -5px -2px;
 }
 
-scale.volume-control-scale slider {
+scale.volume-control-scale slider,
+scale.crossfade-control-scale slider {
   min-width: 13px;
   min-height: 13px;
   margin: -5px -2px;
