@@ -1,0 +1,14 @@
+TO DO:
+1. after a double click on a file, the app should start its playback (
+	On Linux/GTK, the usual pattern is:
+
+	use Gio.Application / Gtk.Application
+	implement do_open(self, files, n_files, hint) or open handling
+	in that handler, convert the Gio.File to a path
+	pass it to your normal “load track” code
+	invoke the play method
+)
+
+2. expose the app api for use with gnom extension https://codeberg.org/sanjai-shaarugesh/Advanced-media-controller
+3. add glass theme
+
