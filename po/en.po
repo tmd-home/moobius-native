@@ -4,11 +4,11 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: moobius 1.0.0\n"
-"Report-Msgid-Bugs-To: \n"
+"Project-Id-Version: moobius 3.2.0.3\n"
+"Report-Msgid-Bugs-To: https://github.com/moobian/moobius-player/issues\n"
 "POT-Creation-Date: 2026-11-24 09:00+1100\n"
-"PO-Revision-Date: 2026-11-24 09:00+1100\n"
-"Last-Translator: Moobius Contributors\n"
+"PO-Revision-Date: 2026-12-27 09:00+1100\n"
+"Last-Translator: Moobian\n"
 "Language-Team: English\n"
 "Language: en\n"
 "MIME-Version: 1.0\n"
@@ -25,13 +25,13 @@ msgid "Music Player"
 msgstr "Music Player"
 
 #: data/io.github.moobius.Player.desktop.in:4
-msgid "Browse and play local MP3 music with a GNOME Files-inspired interface"
-msgstr "Browse and play local MP3 music with a GNOME Files-inspired interface"
+msgid "Music with a GNOME Files-inspired interface"
+msgstr "Music with a GNOME Files-inspired interface"
 
 #: data/io.github.moobius.Player.metainfo.xml.in:7
 #: data/io.github.moobius.Player.metainfo.xml.in:8
-msgid "Nautilus-inspired offline MP3 music player for GNOME 51"
-msgstr "Nautilus-inspired offline MP3 music player for GNOME 51"
+msgid "Music with a GNOME Files-inspired interface"
+msgstr "Music with a GNOME Files-inspired interface"
 
 #: src/window.py
 msgid "All Songs"

@@ -1,11 +1,13 @@
 from typing import Any, Dict, List, Optional, Set, Tuple
 import os
+import gc
 import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+gi.require_version("PangoCairo", "1.0")
 
-from gi.repository import Gtk, Adw, Gio, GLib, GObject, Gdk
+from gi.repository import Gtk, Adw, Gio, GLib, GObject, Gdk, Graphene, Pango, PangoCairo
 from .library import (
     Track,
     scan_paths_for_mp3,
@@ -17,6 +19,10 @@ from .library import (
     set_texture_cache_limit,
     GRID_TEXTURE_CACHE,
     DEFAULT_TEXTURE_CACHE,
+    clear_metadata_cache,
+    save_metadata_cache,
+    is_library_cleared,
+    set_library_cleared,
     load_playlists,
     save_playlists,
 )
@@ -129,8 +135,531 @@ class ArtistListItem(GObject.Object):
         self.track_count = track_count
 
 
+
+
+class RollingTrackLabel(Gtk.DrawingArea):
+    """Smoothly rolling horizontal text label for artist, track, and album."""
+
+    def __init__(self, text: str = "No Track Playing"):
+        super().__init__()
+        self._text = text or "No Track Playing"
+        self._scroll_offset = 0.0
+        self._timer_id = 0
+        self._gap = 44.0
+        self.set_hexpand(True)
+        self.set_vexpand(False)
+        self.set_size_request(120, 26)
+        self.add_css_class("mini-player-rolling-text")
+        self.set_draw_func(self._on_draw)
+        self.connect("unrealize", self._on_unrealize)
+
+    def set_track_info(self, artist: str = "", title: str = "", album: str = ""):
+        parts = [p.strip() for p in (artist, title, album) if p and p.strip()]
+        new_text = "  •  ".join(parts) if parts else "No Track Playing"
+        if new_text != self._text:
+            self._text = new_text
+            self._scroll_offset = 0.0
+            self.queue_draw()
+
+    def _measure_text_width(self) -> Tuple[int, int]:
+        layout = self.create_pango_layout(self._text)
+        ink_rect, logical_rect = layout.get_pixel_extents()
+        return max(1, logical_rect.width), max(1, logical_rect.height)
+
+    def _ensure_timer(self, needs_scroll: bool):
+        if needs_scroll and self._timer_id == 0:
+            self._timer_id = GLib.timeout_add(30, self._on_tick)
+        elif not needs_scroll and self._timer_id != 0:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+            self._scroll_offset = 0.0
+
+    def _on_tick(self) -> bool:
+        alloc_w = self.get_width()
+        text_w, _text_h = self._measure_text_width()
+        if alloc_w <= 0 or text_w <= alloc_w:
+            self._scroll_offset = 0.0
+            self._timer_id = 0
+            self.queue_draw()
+            return False
+        cycle_w = text_w + self._gap
+        self._scroll_offset = (self._scroll_offset + 1.1) % cycle_w
+        self.queue_draw()
+        return True
+
+    def _on_draw(self, _area, cr, width: int, height: int):
+        layout = self.create_pango_layout(self._text)
+        _ink, logical = layout.get_pixel_extents()
+        text_w = logical.width
+        text_h = logical.height
+        y = max(0.0, (height - text_h) / 2.0)
+
+        fg = self.get_color()
+        cr.set_source_rgba(fg.red, fg.green, fg.blue, fg.alpha)
+
+        cr.rectangle(0, 0, width, height)
+        cr.clip()
+
+        if text_w <= width:
+            self._ensure_timer(False)
+            x = max(0.0, (width - text_w) / 2.0)
+            cr.move_to(x, y)
+            PangoCairo.show_layout(cr, layout)
+        else:
+            self._ensure_timer(True)
+            cycle_w = text_w + self._gap
+            x = -self._scroll_offset
+            while x < width:
+                cr.move_to(x, y)
+                PangoCairo.show_layout(cr, layout)
+                x += cycle_w
+
+    def _on_unrealize(self, *_args):
+        if self._timer_id != 0:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+
+class MiniPlayerWindow(Gtk.Window):
+    """Compact 500x100px mini-player window with horizontal expansion and uninterrupted playback."""
+
+    def __init__(
+        self,
+        application: Adw.Application,
+        player: AudioPlayer,
+        tracks: List[Track],
+        queue: List[Track],
+        queue_index: int,
+        active_track_path: Optional[str],
+        playlists: Dict[str, List[str]],
+        repeat_mode: str = "off",
+        shuffle_enabled: bool = False,
+        show_remaining_time: bool = False,
+        last_pos: float = 0.0,
+        last_dur: float = 0.0,
+        **kwargs,
+    ):
+        super().__init__(application=application, **kwargs)
+        self.settings = Gio.Settings.new("io.github.moobius.Player")
+        self.player = player
+        self.tracks = tracks
+        self.queue = queue
+        self.queue_index = queue_index
+        self.active_track_path = active_track_path
+        self.playlists = playlists
+        self.repeat_mode = repeat_mode
+        self.shuffle_enabled = shuffle_enabled
+        self.show_remaining_time = show_remaining_time
+        self._last_pos = last_pos
+        self._last_dur = last_dur
+        self._seeking = False
+        self._returning_to_main = False
+        self._quitting_app = False
+
+        self.set_title("Moobius Mini Player")
+        self.set_default_size(500, 100)
+        self.set_size_request(500, 100)
+        self.set_resizable(True)
+        self.add_css_class("mini-player-window")
+        self.connect("realize", self._on_realize_constraints)
+
+        empty_titlebar = Gtk.Box()
+        empty_titlebar.set_visible(False)
+        self.set_titlebar(empty_titlebar)
+
+        root_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        root_box.add_css_class("mini-player-body")
+        root_box.set_hexpand(True)
+        root_box.set_vexpand(True)
+
+        # Compact left pane: back/play-pause/next buttons above volume slider
+        self.left_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.left_pane.add_css_class("mini-player-controls-pane")
+        self.left_pane.set_valign(Gtk.Align.END)
+        self.left_pane.set_hexpand(False)
+        self.left_pane.set_size_request(112, -1)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        btn_row.set_halign(Gtk.Align.CENTER)
+        btn_row.set_valign(Gtk.Align.CENTER)
+
+        self.prev_btn = Gtk.Button(icon_name="media-skip-backward-symbolic", tooltip_text="Previous Track")
+        self.prev_btn.add_css_class("flat")
+        self.prev_btn.add_css_class("mini-player-transport-btn")
+        self.prev_btn.connect("clicked", lambda *_: self.play_previous())
+
+        init_icon = "media-playback-pause-symbolic" if self.player.is_playing else "media-playback-start-symbolic"
+        self.play_btn = Gtk.Button(icon_name=init_icon, tooltip_text="Play / Pause")
+        self.play_btn.add_css_class("suggested-action")
+        self.play_btn.add_css_class("circular")
+        self.play_btn.add_css_class("mini-player-play-btn")
+        self.play_btn.connect("clicked", lambda *_: self.player.toggle_play_pause())
+
+        self.next_btn = Gtk.Button(icon_name="media-skip-forward-symbolic", tooltip_text="Next Track")
+        self.next_btn.add_css_class("flat")
+        self.next_btn.add_css_class("mini-player-transport-btn")
+        self.next_btn.connect("clicked", lambda *_: self.play_next())
+
+        btn_row.append(self.prev_btn)
+        btn_row.append(self.play_btn)
+        btn_row.append(self.next_btn)
+        self.left_pane.append(btn_row)
+
+        vol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        vol_row.add_css_class("mini-player-bottom-row")
+        vol_row.set_halign(Gtk.Align.FILL)
+        vol_row.set_valign(Gtk.Align.CENTER)
+        vol_icon = Gtk.Image.new_from_icon_name("audio-volume-high-symbolic")
+        vol_icon.set_pixel_size(12)
+        vol_icon.set_valign(Gtk.Align.CENTER)
+        self.vol_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 1.0, 0.02)
+        self.vol_scale.add_css_class("volume-control-scale")
+        self.vol_scale.add_css_class("mini-player-scale")
+        self.vol_scale.add_css_class("mini-player-vol-scale")
+        self.vol_scale.set_draw_value(False)
+        self.vol_scale.set_hexpand(False)
+        self.vol_scale.set_size_request(82, -1)
+        self.vol_scale.set_valign(Gtk.Align.CENTER)
+        self.vol_scale.set_value(self.settings.get_double("volume"))
+        self.vol_scale.connect("value-changed", self._on_volume_changed)
+        vol_row.append(vol_icon)
+        vol_row.append(self.vol_scale)
+        self.left_pane.append(vol_row)
+
+        # Right remaining space: rolling artist/track/album text above elapsed/scrubber/total
+        right_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        right_pane.set_hexpand(True)
+        right_pane.set_valign(Gtk.Align.END)
+
+        cur_track = self.player.current_track
+        if cur_track is None and self.active_track_path:
+            cur_track = next((t for t in self.tracks if t.path == self.active_track_path), None)
+
+        self.rolling_label = RollingTrackLabel()
+        self.rolling_label.set_valign(Gtk.Align.CENTER)
+        if cur_track is not None:
+            self.rolling_label.set_track_info(cur_track.artist, cur_track.title, cur_track.album)
+            if self._last_dur <= 0 and cur_track.duration > 0:
+                self._last_dur = cur_track.duration
+        right_pane.append(self.rolling_label)
+
+        scrub_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        scrub_row.add_css_class("mini-player-bottom-row")
+        scrub_row.set_hexpand(True)
+        scrub_row.set_valign(Gtk.Align.CENTER)
+
+        self.elapsed_lbl = Gtk.Label(label="0:00", width_chars=5)
+        self.elapsed_lbl.add_css_class("numeric")
+        self.elapsed_lbl.set_valign(Gtk.Align.CENTER)
+
+        self.scrub_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, max(1.0, self._last_dur), 1)
+        self.scrub_scale.add_css_class("track-scrub-scale")
+        self.scrub_scale.add_css_class("mini-player-scale")
+        self.scrub_scale.set_draw_value(False)
+        self.scrub_scale.set_hexpand(True)
+        self.scrub_scale.set_valign(Gtk.Align.CENTER)
+        if self._last_dur > 0:
+            self.scrub_scale.set_range(0, self._last_dur)
+            self.scrub_scale.set_value(self._last_pos)
+        self.scrub_scale.connect("change-value", self._on_scrub_change_value)
+
+        self.duration_lbl = Gtk.Label(label="0:00", width_chars=6)
+        self.duration_lbl.add_css_class("numeric")
+        self.duration_lbl.add_css_class("elapsed-toggle-label")
+        self.duration_lbl.set_tooltip_text("Click to toggle Total / Remaining time")
+        self.duration_lbl.set_valign(Gtk.Align.CENTER)
+        duration_click = Gtk.GestureClick.new()
+        duration_click.set_button(Gdk.BUTTON_PRIMARY)
+        duration_click.connect("pressed", self._on_duration_clicked)
+        self.duration_lbl.add_controller(duration_click)
+
+        mini_mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        mini_mode_box.set_valign(Gtk.Align.CENTER)
+
+        self.repeat_album_btn = Gtk.ToggleButton(
+            icon_name="media-playlist-repeat-symbolic",
+            tooltip_text="Repeat Album",
+            active=(self.repeat_mode == "album"),
+        )
+        self.repeat_album_btn.add_css_class("flat")
+        self.repeat_album_btn.add_css_class("transport-mode-btn")
+        self.repeat_album_btn.add_css_class("mini-player-mode-btn")
+        self.repeat_album_btn.connect("toggled", self._on_repeat_album_toggled)
+
+        self.repeat_track_btn = Gtk.ToggleButton(
+            icon_name="media-playlist-repeat-song-symbolic",
+            tooltip_text="Repeat Track",
+            active=(self.repeat_mode == "track"),
+        )
+        self.repeat_track_btn.add_css_class("flat")
+        self.repeat_track_btn.add_css_class("transport-mode-btn")
+        self.repeat_track_btn.add_css_class("mini-player-mode-btn")
+        self.repeat_track_btn.connect("toggled", self._on_repeat_track_toggled)
+
+        self.shuffle_btn = Gtk.ToggleButton(
+            icon_name="media-playlist-shuffle-symbolic",
+            tooltip_text="Shuffle",
+            active=self.shuffle_enabled,
+        )
+        self.shuffle_btn.add_css_class("flat")
+        self.shuffle_btn.add_css_class("transport-mode-btn")
+        self.shuffle_btn.add_css_class("mini-player-mode-btn")
+        self.shuffle_btn.connect("toggled", self._on_shuffle_toggled)
+
+        mini_mode_box.append(self.repeat_album_btn)
+        mini_mode_box.append(self.repeat_track_btn)
+        mini_mode_box.append(self.shuffle_btn)
+
+        scrub_row.append(self.elapsed_lbl)
+        scrub_row.append(self.scrub_scale)
+        scrub_row.append(self.duration_lbl)
+        scrub_row.append(mini_mode_box)
+        right_pane.append(scrub_row)
+
+        top_row_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        top_row_group.add_widget(btn_row)
+        top_row_group.add_widget(self.rolling_label)
+
+        bottom_row_group = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.VERTICAL)
+        bottom_row_group.add_widget(vol_row)
+        bottom_row_group.add_widget(scrub_row)
+
+        root_box.append(self.left_pane)
+        root_box.append(right_pane)
+
+        overlay = Gtk.Overlay()
+        overlay.set_child(root_box)
+
+        close_btn = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Close Mini Player")
+        close_btn.add_css_class("flat")
+        close_btn.add_css_class("circular")
+        close_btn.add_css_class("mini-player-close-btn")
+        close_btn.set_halign(Gtk.Align.END)
+        close_btn.set_valign(Gtk.Align.START)
+        close_btn.set_margin_top(4)
+        close_btn.set_margin_end(4)
+        close_btn.connect("clicked", lambda *_: self.close())
+        overlay.add_overlay(close_btn)
+
+        win_handle = Gtk.WindowHandle()
+        win_handle.set_child(overlay)
+        self.set_child(win_handle)
+
+        shortcut_ctrl = Gtk.ShortcutController()
+        shortcut_ctrl.set_scope(Gtk.ShortcutScope.MANAGED)
+        shortcut_ctrl.add_shortcut(
+            Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string("<Primary>m"),
+                Gtk.CallbackAction.new(lambda *_: (self.close(), True)[1]),
+            )
+        )
+        self.add_controller(shortcut_ctrl)
+
+        self.connect("notify::default-width", self._on_width_changed)
+        self.connect("close-request", self._on_close_request)
+
+        self._sig_state = self.player.connect("state-changed", self._on_player_state_changed)
+        self._sig_pos = self.player.connect("position-updated", self._on_player_position)
+        self._sig_end = self.player.connect("track-ended", self._on_track_ended)
+
+        self._update_time_labels()
+        self._sync_left_third_width()
+
+    def _on_realize_constraints(self, *_args):
+        surface = self.get_surface()
+        if surface is not None and hasattr(surface, "set_size_constraints"):
+            try:
+                surface.set_size_constraints(500, 100, 1200, 100)
+            except Exception:
+                pass
+        elif surface is not None:
+            try:
+                from gi.repository import GdkX11
+                if isinstance(surface, GdkX11.X11Surface):
+                    surface.set_size_hints(500, 100, 1200, 100)
+            except Exception:
+                pass
+
+    def _sync_left_third_width(self):
+        w = self.get_width()
+        if w <= 0:
+            w = self.get_default_size()[0]
+        left_w = max(112, min(140, int(w * 0.23)))
+        self.left_pane.set_size_request(left_w, -1)
+
+    def _on_width_changed(self, *_args):
+        w = self.get_default_size()[0]
+        if w > 1200:
+            self.set_default_size(1200, 100)
+        elif w > 0 and w < 500:
+            self.set_default_size(500, 100)
+        self._sync_left_third_width()
+
+    def _disconnect_player_signals(self):
+        for sid in (self._sig_state, self._sig_pos, self._sig_end):
+            if sid:
+                try:
+                    self.player.disconnect(sid)
+                except Exception:
+                    pass
+        self._sig_state = 0
+        self._sig_pos = 0
+        self._sig_end = 0
+
+    def _on_player_state_changed(self, _player, is_playing: bool):
+        icon_name = "media-playback-pause-symbolic" if is_playing else "media-playback-start-symbolic"
+        self.play_btn.set_icon_name(icon_name)
+        track = self.player.current_track
+        if track is not None:
+            self.active_track_path = track.path
+            self._update_now_playing_card(track)
+
+    def _on_player_position(self, _player, pos: float, dur: float):
+        self._last_pos = pos
+        self._last_dur = dur
+        self._update_time_labels()
+        if not self._seeking and dur > 0:
+            self.scrub_scale.set_range(0, dur)
+            self.scrub_scale.set_value(pos)
+
+    def _update_time_labels(self):
+        self.elapsed_lbl.set_label(format_time(self._last_pos))
+        if self.show_remaining_time and self._last_dur > 0:
+            rem = max(0.0, self._last_dur - self._last_pos)
+            self.duration_lbl.set_label(f"-{format_time(rem)}")
+        else:
+            self.duration_lbl.set_label(format_time(self._last_dur))
+
+    def _on_duration_clicked(self, _gesture, _n_press, _x: float, _y: float):
+        self.show_remaining_time = not self.show_remaining_time
+        self._update_time_labels()
+
+    def _on_scrub_change_value(self, _scale, _scroll, value: float):
+        self.player.seek(value)
+        return False
+
+    def _on_volume_changed(self, scale):
+        val = scale.get_value()
+        self.player.set_volume(val)
+        self.settings.set_double("volume", val)
+
+    def _play_queue_index(self, index: int):
+        if 0 <= index < len(self.queue):
+            self.queue_index = index
+            track = self.queue[index]
+            self.active_track_path = track.path
+            self.rolling_label.set_track_info(track.artist, track.title, track.album)
+            self.player.load_and_play(track)
+
+    def _on_repeat_album_toggled(self, btn: Gtk.ToggleButton):
+        if btn.get_active():
+            if self.repeat_track_btn.get_active():
+                self.repeat_track_btn.set_active(False)
+            self.repeat_mode = "album"
+        elif self.repeat_mode == "album":
+            self.repeat_mode = "off"
+
+    def _on_repeat_track_toggled(self, btn: Gtk.ToggleButton):
+        if btn.get_active():
+            if self.repeat_album_btn.get_active():
+                self.repeat_album_btn.set_active(False)
+            self.repeat_mode = "track"
+        elif self.repeat_mode == "track":
+            self.repeat_mode = "off"
+
+    def _on_shuffle_toggled(self, btn: Gtk.ToggleButton):
+        self.shuffle_enabled = btn.get_active()
+
+    def _album_indices_in_queue(self, track: Track) -> List[int]:
+        alb = (track.album or "").lower()
+        art = (track.artist or "").lower()
+        indices = [
+            i for i, t in enumerate(self.queue)
+            if (t.album or "").lower() == alb and (t.artist or "").lower() == art
+        ]
+        return indices if indices else list(range(len(self.queue)))
+
+    def play_next(self, auto_advance: bool = False):
+        if not self.queue:
+            return
+        if auto_advance and self.repeat_mode == "track" and 0 <= self.queue_index < len(self.queue):
+            self._play_queue_index(self.queue_index)
+            return
+        if self.shuffle_enabled:
+            import random
+            pool = (
+                self._album_indices_in_queue(self.queue[self.queue_index])
+                if (self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue))
+                else list(range(len(self.queue)))
+            )
+            candidates = [i for i in pool if i != self.queue_index] or pool
+            self._play_queue_index(random.choice(candidates))
+            return
+        if self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue):
+            alb_indices = self._album_indices_in_queue(self.queue[self.queue_index])
+            if self.queue_index in alb_indices:
+                pos = alb_indices.index(self.queue_index)
+                self._play_queue_index(alb_indices[(pos + 1) % len(alb_indices)])
+                return
+        if self.queue_index + 1 < len(self.queue):
+            self._play_queue_index(self.queue_index + 1)
+
+    def play_previous(self):
+        if not self.queue:
+            return
+        if self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue):
+            alb_indices = self._album_indices_in_queue(self.queue[self.queue_index])
+            if self.queue_index in alb_indices:
+                pos = alb_indices.index(self.queue_index)
+                self._play_queue_index(alb_indices[(pos - 1) % len(alb_indices)])
+                return
+        if self.queue_index > 0:
+            self._play_queue_index(self.queue_index - 1)
+
+    def _on_track_ended(self, _player):
+        self.play_next(auto_advance=True)
+
+    def _on_close_request(self, *_args):
+        self._disconnect_player_signals()
+        app = self.get_application()
+        if app is not None and not getattr(app, "_quitting", False) and not self._quitting_app:
+            main_win = MoobiusWindow(
+                application=app,
+                existing_player=self.player,
+                initial_tracks=self.tracks,
+                initial_queue=self.queue,
+                initial_queue_index=self.queue_index,
+                initial_active_track_path=self.active_track_path,
+                initial_playlists=self.playlists,
+                initial_repeat_mode=self.repeat_mode,
+                initial_shuffle_enabled=self.shuffle_enabled,
+                initial_show_remaining_time=self.show_remaining_time,
+                initial_last_pos=self._last_pos,
+                initial_last_dur=self._last_dur,
+            )
+            main_win.present()
+        else:
+            self.player.stop()
+            clear_texture_cache()
+        return False
+
+
 class MoobiusWindow(Adw.ApplicationWindow):
-    def __init__(self, **kwargs):
+    def __init__(
+        self,
+        existing_player: Optional[AudioPlayer] = None,
+        initial_tracks: Optional[List[Track]] = None,
+        initial_queue: Optional[List[Track]] = None,
+        initial_queue_index: int = -1,
+        initial_active_track_path: Optional[str] = None,
+        initial_playlists: Optional[Dict[str, List[str]]] = None,
+        initial_repeat_mode: str = "off",
+        initial_shuffle_enabled: bool = False,
+        initial_show_remaining_time: bool = False,
+        initial_last_pos: float = 0.0,
+        initial_last_dur: float = 0.0,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.settings = Gio.Settings.new("io.github.moobius.Player")
         self.set_title("Moobius")
@@ -139,33 +668,34 @@ class MoobiusWindow(Adw.ApplicationWindow):
             self.settings.get_int("window-height"),
         )
 
-        self.tracks: List[Track] = []
-        self._track_path_set: Set[str] = set()
-        self.queue: List[Track] = []
-        self.queue_index: int = -1
+        self.tracks: List[Track] = list(initial_tracks) if initial_tracks else []
+        self._track_path_set: Set[str] = {t.path for t in self.tracks}
+        self.queue: List[Track] = list(initial_queue) if initial_queue else []
+        self.queue_index: int = initial_queue_index
         self._displayed_tracks: List[Track] = []
         self._columns_by_id: Dict[str, Gtk.ColumnViewColumn] = {}
         self._col_sort_icons: Dict[str, Gtk.Image] = {}
         self._col_actions: Dict[str, Gio.SimpleAction] = {}
-        self.active_track_path: Optional[str] = None
+        self.active_track_path: Optional[str] = initial_active_track_path
         self._syncing_nav = False
         self._syncing_sorter = False
         self._scan_lock = threading.Lock()
+        self._switching_to_mini_player = False
 
         self.section = "songs"
         self.filter_value: Any = None
-        self.playlists: Dict[str, List[str]] = load_playlists()
+        self.playlists: Dict[str, List[str]] = dict(initial_playlists) if initial_playlists is not None else load_playlists()
         self._nav_history: List[Tuple[str, Any]] = [("songs", None)]
         self._nav_history_idx: int = 0
         self.sort_field = self.settings.get_string("sort-field") or "artist_chronological"
         self.sort_asc = self.settings.get_boolean("sort-ascending")
         self.search_query = ""
         self._seeking = False
-        self.repeat_mode: str = "off"  # "off", "album", "track"
-        self.shuffle_enabled: bool = False
-        self.show_remaining_time: bool = False
-        self._last_pos: float = 0.0
-        self._last_dur: float = 0.0
+        self.repeat_mode: str = initial_repeat_mode  # "off", "album", "track"
+        self.shuffle_enabled: bool = initial_shuffle_enabled
+        self.show_remaining_time: bool = initial_show_remaining_time
+        self._last_pos: float = initial_last_pos
+        self._last_dur: float = initial_last_dur
         self._all_songs_scroll_v: float = 0.0
 
         valid_ids = {cid for cid, _, _, _ in COLUMN_DEFS}
@@ -177,19 +707,32 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if saved_vis and known_ids:
             self.visible_columns |= (valid_ids - known_ids)
 
-        self.player = AudioPlayer()
-        self.player.set_volume(self.settings.get_double("volume"))
-        self.player.connect("state-changed", self._on_player_state_changed)
-        self.player.connect("position-updated", self._on_player_position)
-        self.player.connect("track-ended", self._on_track_ended)
+        if existing_player is not None:
+            self.player = existing_player
+            if self.player.current_track and not self.active_track_path:
+                self.active_track_path = self.player.current_track.path
+        else:
+            self.player = AudioPlayer()
+            self.player.set_volume(self.settings.get_double("volume"))
+        saved_cf = int(self.settings.get_int("crossfade-seconds"))
+        self.crossfade_seconds = min((0, 4, 8, 12), key=lambda v: abs(v - saved_cf))
+        self._crossfade_triggered_for_path: Optional[str] = None
+        if hasattr(self.player, "set_crossfade_seconds"):
+            self.player.set_crossfade_seconds(self.crossfade_seconds)
+
+        self._sig_state = self.player.connect("state-changed", self._on_player_state_changed)
+        self._sig_pos = self.player.connect("position-updated", self._on_player_position)
+        self._sig_end = self.player.connect("track-ended", self._on_track_ended)
 
         self._setup_actions()
         self._build_ui()
         self._update_sort_indicators()
         self._refresh_view()
+        self._sync_restored_player_ui()
 
         # Defer library scan until after first frame renders for snappy startup
-        GLib.idle_add(self._schedule_initial_library_load)
+        if not self.tracks:
+            GLib.idle_add(self._schedule_initial_library_load)
         self.connect("close-request", self._on_close_request)
 
     def _build_columns_menu_model(self) -> Gio.Menu:
@@ -200,6 +743,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         menu.append_section("Visible Columns", col_sec)
 
         reset_sec = Gio.Menu()
+        reset_sec.append("Fit Columns to Window", "win.fit-columns-to-window")
         reset_sec.append("Reset Column Layout", "win.reset-columns")
         menu.append_section(None, reset_sec)
         return menu
@@ -216,8 +760,11 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text="Main Menu")
         menu = Gio.Menu()
-        menu.append("Open MP3 or FLAC files…", "win.open-files")
-        menu.append("Open Music Folder…", "win.open-folder")
+        menu.append("Add Music files", "win.open-files")
+        menu.append("Add Music folder", "win.open-folder")
+        menu.append("Remove from Library", "win.remove-from-library")
+        menu.append("Clear Library", "win.clear-library")
+        menu.append("Mini Player", "win.mini-player")
         menu.append("About Moobius", "app.about")
         menu.append("Quit", "app.quit")
         menu_btn.set_menu_model(menu)
@@ -402,7 +949,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         # Shared Virtualized ListStore Model
         self.model = Gio.ListStore.new(RowItem)
-        self.selection_model = Gtk.SingleSelection.new(self.model)
+        self.selection_model = Gtk.MultiSelection.new(self.model)
 
         # Ultra-Compact List View: Gtk.ColumnView with sticky headers, horizontal column drag, no vertical column lines
         self.column_view = Gtk.ColumnView.new(self.selection_model)
@@ -451,7 +998,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         # --- ALBUMS GRID VIEW (128x128 cards, no column headers) ---
         self.album_grid_model = Gio.ListStore.new(AlbumGridItem)
-        self.album_grid_selection = Gtk.SingleSelection.new(self.album_grid_model)
+        self.album_grid_selection = Gtk.MultiSelection.new(self.album_grid_model)
         grid_factory = Gtk.SignalListItemFactory()
         grid_factory.connect("setup", self._on_album_grid_setup)
         grid_factory.connect("bind", self._on_album_grid_bind)
@@ -506,7 +1053,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         right_tracks_scrolled = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
         self.album_detail_listbox = Gtk.ListBox()
-        self.album_detail_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.album_detail_listbox.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
         self.album_detail_listbox.add_css_class("album-detail-track-list")
         self.album_detail_listbox.connect("row-activated", self._on_album_detail_row_activated)
         right_tracks_scrolled.set_child(self.album_detail_listbox)
@@ -516,7 +1063,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         # --- ARTIST MEDIUM LIST VIEW (No column headers, sorted by artist name) ---
         self.artist_list_model = Gio.ListStore.new(ArtistListItem)
-        self.artist_list_selection = Gtk.SingleSelection.new(self.artist_list_model)
+        self.artist_list_selection = Gtk.MultiSelection.new(self.artist_list_model)
         artist_factory = Gtk.SignalListItemFactory()
         artist_factory.connect("setup", self._on_artist_list_setup)
         artist_factory.connect("bind", self._on_artist_list_bind)
@@ -530,6 +1077,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.artist_list_scrolled.add_css_class("list-scrolled-window")
         self.artist_list_scrolled.set_child(self.artist_list_view)
         self.content_stack.add_named(self.artist_list_scrolled, "artist_list")
+        self._setup_drag_and_drop()
+        self._setup_context_menus()
 
         content_toolbar.set_content(self.content_stack)
 
@@ -541,7 +1090,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.prev_btn = Gtk.Button(icon_name="media-skip-backward-symbolic", tooltip_text="Previous Track")
         self.prev_btn.connect("clicked", lambda *_: self.play_previous())
 
-        self.play_btn = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Play / Pause (Space)")
+        self.play_btn = Gtk.Button(icon_name="media-playback-start-symbolic", tooltip_text="Play / Pause")
         self.play_btn.add_css_class("suggested-action")
         self.play_btn.add_css_class("circular")
         self.play_btn.connect("clicked", lambda *_: self.player.toggle_play_pause())
@@ -554,14 +1103,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
         controls_box.append(self.next_btn)
         transport.append(controls_box)
 
-        self.elapsed_lbl = Gtk.Label(label="0:00", width_chars=6)
+        self.elapsed_lbl = Gtk.Label(label="0:00", width_chars=5)
         self.elapsed_lbl.add_css_class("numeric")
-        self.elapsed_lbl.add_css_class("elapsed-toggle-label")
-        self.elapsed_lbl.set_tooltip_text("Click to toggle Elapsed / Remaining time")
-        elapsed_click = Gtk.GestureClick.new()
-        elapsed_click.set_button(Gdk.BUTTON_PRIMARY)
-        elapsed_click.connect("pressed", self._on_elapsed_clicked)
-        self.elapsed_lbl.add_controller(elapsed_click)
         transport.append(self.elapsed_lbl)
 
         self.scrub_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
@@ -571,11 +1114,17 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.scrub_scale.connect("change-value", self._on_scrub_change_value)
         transport.append(self.scrub_scale)
 
-        self.duration_lbl = Gtk.Label(label="0:00", width_chars=5)
+        self.duration_lbl = Gtk.Label(label="0:00", width_chars=6)
         self.duration_lbl.add_css_class("numeric")
+        self.duration_lbl.add_css_class("elapsed-toggle-label")
+        self.duration_lbl.set_tooltip_text("Click to toggle Total / Remaining time")
+        duration_click = Gtk.GestureClick.new()
+        duration_click.set_button(Gdk.BUTTON_PRIMARY)
+        duration_click.connect("pressed", self._on_duration_clicked)
+        self.duration_lbl.add_controller(duration_click)
         transport.append(self.duration_lbl)
 
-        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
         mode_box.set_valign(Gtk.Align.CENTER)
 
         self.repeat_album_btn = Gtk.ToggleButton(
@@ -605,6 +1154,41 @@ class MoobiusWindow(Adw.ApplicationWindow):
         mode_box.append(self.repeat_album_btn)
         mode_box.append(self.repeat_track_btn)
         mode_box.append(self.shuffle_btn)
+
+        self.crossfade_btn = Gtk.MenuButton(
+            icon_name="media-playlist-consecutive-symbolic",
+            tooltip_text="Crossfade: Off" if self.crossfade_seconds == 0 else f"Crossfade: {self.crossfade_seconds}s",
+        )
+        self.crossfade_btn.add_css_class("flat")
+        self.crossfade_btn.add_css_class("transport-mode-btn")
+
+        cf_popover = Gtk.Popover()
+        cf_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        cf_box.set_margin_top(10)
+        cf_box.set_margin_bottom(10)
+        cf_box.set_margin_start(12)
+        cf_box.set_margin_end(12)
+
+        self.crossfade_lbl = Gtk.Label(
+            label="Crossfade: Off" if self.crossfade_seconds == 0 else f"Crossfade: {self.crossfade_seconds}s",
+            xalign=0.0,
+        )
+        self.crossfade_lbl.add_css_class("caption-heading")
+        cf_box.append(self.crossfade_lbl)
+
+        self.crossfade_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 12, 4)
+        self.crossfade_scale.add_css_class("crossfade-control-scale")
+        self.crossfade_scale.set_draw_value(False)
+        self.crossfade_scale.set_size_request(140, -1)
+        for mark in (0, 4, 8, 12):
+            self.crossfade_scale.add_mark(mark, Gtk.PositionType.BOTTOM, "Off" if mark == 0 else f"{mark}s")
+        self.crossfade_scale.set_value(self.crossfade_seconds)
+        self.crossfade_scale.connect("value-changed", self._on_crossfade_changed)
+        cf_box.append(self.crossfade_scale)
+
+        cf_popover.set_child(cf_box)
+        self.crossfade_btn.set_popover(cf_popover)
+        mode_box.append(self.crossfade_btn)
         transport.append(mode_box)
 
         transport.append(Gtk.Image.new_from_icon_name("audio-volume-high-symbolic"))
@@ -949,12 +1533,14 @@ class MoobiusWindow(Adw.ApplicationWindow):
             list_item._cell = (folder_icon, lbl)
             list_item._cell_lbl = lbl
         else:
-            right_align = col_id in ("year", "duration", "track_num", "bitrate")
+            center_align = col_id in ("year", "track_num")
+            right_align = col_id in ("duration", "bitrate")
+            xalign = 0.5 if center_align else (1.0 if right_align else 0.0)
             # Folder paths are truncated at the start so the most specific part
             # (artist/album directory) stays visible. 1 = Pango.EllipsizeMode.START
             ellipsize_mode = 1 if col_id == "folder" else 3
-            lbl = Gtk.Label(xalign=1.0 if right_align else 0.0, hexpand=True, ellipsize=ellipsize_mode)
-            if right_align:
+            lbl = Gtk.Label(xalign=xalign, hexpand=True, ellipsize=ellipsize_mode)
+            if center_align or right_align:
                 lbl.add_css_class("numeric")
             if col_id in ("genre", "year", "track_num", "bitrate", "folder"):
                 lbl.add_css_class("dim-label")
@@ -1112,6 +1698,23 @@ class MoobiusWindow(Adw.ApplicationWindow):
         focus_search_act.connect("activate", lambda *_: self.search_entry.grab_focus())
         self.add_action(focus_search_act)
 
+        mini_player_act = Gio.SimpleAction.new("mini-player", None)
+        mini_player_act.connect("activate", lambda *_: self.open_mini_player())
+        self.add_action(mini_player_act)
+
+        self._remove_lib_act = Gio.SimpleAction.new("remove-from-library", None)
+        self._remove_lib_act.connect("activate", lambda *_: self._remove_selected_from_library())
+        self.add_action(self._remove_lib_act)
+
+        self._clear_lib_act = Gio.SimpleAction.new("clear-library", None)
+        self._clear_lib_act.connect("activate", lambda *_: self._prompt_clear_library())
+        self.add_action(self._clear_lib_act)
+        self._update_library_menu_sensitivity()
+
+        select_all_act = Gio.SimpleAction.new("select-all", None)
+        select_all_act.connect("activate", lambda *_: self._select_all_in_current_view())
+        self.add_action(select_all_act)
+
         self.sort_act = Gio.SimpleAction.new("sort", GLib.VariantType.new("s"))
         self.sort_act.connect("activate", self._on_sort_action)
         self.add_action(self.sort_act)
@@ -1135,12 +1738,15 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if app:
             app.set_accels_for_action("win.open-files", ["<Primary>o"])
             app.set_accels_for_action("win.focus-search", ["<Primary>f"])
+            app.set_accels_for_action("win.mini-player", ["<Primary>m"])
+            app.set_accels_for_action("win.select-all", ["<Primary>a"])
+            app.set_accels_for_action("win.remove-from-library", ["Delete"])
+
 
     def _schedule_initial_library_load(self) -> bool:
+        if is_library_cleared():
+            return False
         saved = list(self.settings.get_strv("music-folders"))
-        default_dir = get_default_music_dir()
-        if default_dir and default_dir not in saved:
-            saved.append(default_dir)
         if saved:
             self.import_paths(saved, persist=False, background=True)
         return False
@@ -1156,10 +1762,12 @@ class MoobiusWindow(Adw.ApplicationWindow):
             if added:
                 populate_album_track_totals(self.tracks)
         if added:
+            self._save_library_cache_now()
             self._refresh_view()
 
     def import_paths(self, paths: List[str], persist: bool = True, background: bool = False):
         if persist:
+            set_library_cleared(False)
             saved = set(self.settings.get_strv("music-folders"))
             for p in paths:
                 saved.add(p)
@@ -1439,13 +2047,23 @@ class MoobiusWindow(Adw.ApplicationWindow):
         dialog.connect("response", _on_resp)
         dialog.present()
 
+    def _get_selected_tracks(self) -> List[Track]:
+        tracks: List[Track] = []
+        bitset = self.selection_model.get_selection()
+        if bitset is None or bitset.is_empty():
+            return tracks
+        n_items = self.model.get_n_items()
+        for idx in range(bitset.get_size()):
+            pos = bitset.get_nth(idx)
+            if 0 <= pos < n_items:
+                item: RowItem = self.model.get_item(pos)
+                if item and item.track and not item.is_folder:
+                    tracks.append(item.track)
+        return tracks
+
     def _get_selected_track(self) -> Optional[Track]:
-        pos = self.selection_model.get_selected()
-        if pos != Gtk.INVALID_LIST_POSITION and pos < self.model.get_n_items():
-            item: RowItem = self.model.get_item(pos)
-            if item and item.track and not item.is_folder:
-                return item.track
-        return None
+        selected = self._get_selected_tracks()
+        return selected[0] if selected else None
 
     def _prompt_add_selected_to_playlist(self):
         track = self._get_selected_track()
@@ -1603,15 +2221,17 @@ class MoobiusWindow(Adw.ApplicationWindow):
             set_texture_cache_limit(DEFAULT_TEXTURE_CACHE)
         if keep != "list" and self.model.get_n_items() > 0:
             self.model.splice(0, self.model.get_n_items(), [])
-        if keep != "album_grid" and self.album_grid_model.get_n_items() > 0:
-            self.album_grid_model.splice(0, self.album_grid_model.get_n_items(), [])
-            trim_texture_cache(DEFAULT_TEXTURE_CACHE)
+        if keep != "album_grid":
+            if self.album_grid_model.get_n_items() > 0:
+                self.album_grid_model.splice(0, self.album_grid_model.get_n_items(), [])
+            clear_texture_cache()
         if keep != "artist_list" and self.artist_list_model.get_n_items() > 0:
             self.artist_list_model.splice(0, self.artist_list_model.get_n_items(), [])
         if keep != "album_detail":
             while child := self.album_detail_listbox.get_first_child():
                 self.album_detail_listbox.remove(child)
             self.detail_art_picture.set_paintable(None)
+        gc.collect()
 
     def _album_item_playback_state(self, item: AlbumGridItem) -> str:
         if not self.active_track_path:
@@ -1641,7 +2261,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         for i in range(self.album_grid_model.get_n_items()):
             item: AlbumGridItem = self.album_grid_model.get_item(i)
             if item.playback_state != "none":
-                self.album_grid_selection.set_selected(i)
+                self.album_grid_selection.select_item(i, True)
                 break
         return False
 
@@ -1845,6 +2465,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         return False
 
     def _refresh_view(self):
+        self._update_library_menu_sensitivity()
         if self.section != "songs":
             self._save_all_songs_scroll_position()
         self._sync_sort_controls_sensitivity()
@@ -2100,7 +2721,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             self.np_fallback_icon.set_visible(True)
 
     def _on_player_state_changed(self, _player, is_playing: bool):
-        self.play_btn.set_icon_name(self._playback_state_icon(is_playing))
+        self.play_btn.set_icon_name("media-playback-pause-symbolic" if is_playing else "media-playback-start-symbolic")
         if self.player.current_track:
             self.active_track_path = self.player.current_track.path
             self._update_now_playing_badge()
@@ -2109,14 +2730,14 @@ class MoobiusWindow(Adw.ApplicationWindow):
             self._update_now_playing_badge()
 
     def _update_time_labels(self):
+        self.elapsed_lbl.set_label(format_time(self._last_pos))
         if self.show_remaining_time and self._last_dur > 0:
             rem = max(0.0, self._last_dur - self._last_pos)
-            self.elapsed_lbl.set_label(f"-{format_time(rem)}")
+            self.duration_lbl.set_label(f"-{format_time(rem)}")
         else:
-            self.elapsed_lbl.set_label(format_time(self._last_pos))
-        self.duration_lbl.set_label(format_time(self._last_dur))
+            self.duration_lbl.set_label(format_time(self._last_dur))
 
-    def _on_elapsed_clicked(self, _gesture, _n_press, _x: float, _y: float):
+    def _on_duration_clicked(self, _gesture, _n_press, _x: float, _y: float):
         self.show_remaining_time = not self.show_remaining_time
         self._update_time_labels()
 
@@ -2127,10 +2748,67 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if not self._seeking and dur > 0:
             self.scrub_scale.set_range(0, dur)
             self.scrub_scale.set_value(pos)
+        cf = getattr(self, "crossfade_seconds", 0)
+        cur_path = self.player.current_track.path if self.player.current_track else None
+        if (
+            cf > 0
+            and cur_path
+            and cur_path != self._crossfade_triggered_for_path
+            and dur > cf + 2
+            and (dur - pos) <= cf
+            and len(self.queue) > 1
+        ):
+            self._crossfade_triggered_for_path = cur_path
+            self._play_next_with_crossfade(cf)
 
     def _on_scrub_change_value(self, _scale, _scroll, value: float):
         self.player.seek(value)
         return False
+
+    def _on_crossfade_changed(self, scale):
+        raw = scale.get_value()
+        snapped = min((0, 4, 8, 12), key=lambda v: abs(v - raw))
+        if snapped != raw:
+            scale.set_value(snapped)
+            return
+        self.crossfade_seconds = snapped
+        self.settings.set_int("crossfade-seconds", snapped)
+        label_text = "Crossfade: Off" if snapped == 0 else f"Crossfade: {snapped}s"
+        self.crossfade_lbl.set_label(label_text)
+        self.crossfade_btn.set_tooltip_text(label_text)
+        self.player.set_crossfade_seconds(snapped)
+
+    def _play_next_with_crossfade(self, duration: float):
+        if not self.queue:
+            return
+        next_idx = None
+        if self.repeat_mode == "track" and 0 <= self.queue_index < len(self.queue):
+            next_idx = self.queue_index
+        elif self.shuffle_enabled:
+            import random
+            pool = (
+                self._album_indices_in_queue(self.queue[self.queue_index])
+                if (self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue))
+                else list(range(len(self.queue)))
+            )
+            candidates = [i for i in pool if i != self.queue_index] or pool
+            next_idx = random.choice(candidates)
+        elif self.repeat_mode == "album" and 0 <= self.queue_index < len(self.queue):
+            alb_indices = self._album_indices_in_queue(self.queue[self.queue_index])
+            if self.queue_index in alb_indices:
+                pos = alb_indices.index(self.queue_index)
+                next_idx = alb_indices[(pos + 1) % len(alb_indices)]
+        elif self.queue_index + 1 < len(self.queue):
+            next_idx = self.queue_index + 1
+
+        if next_idx is not None and 0 <= next_idx < len(self.queue):
+            self.queue_index = next_idx
+            track = self.queue[next_idx]
+            self.active_track_path = track.path
+            self._crossfade_triggered_for_path = None
+            self._update_now_playing_card(track)
+            self.player.crossfade_to(track, duration)
+            self._update_now_playing_badge()
 
     def _on_volume_changed(self, scale):
         val = scale.get_value()
@@ -2140,11 +2818,350 @@ class MoobiusWindow(Adw.ApplicationWindow):
     def _on_track_ended(self, _player):
         self.play_next(auto_advance=True)
 
+    def _sync_restored_player_ui(self):
+        self.repeat_album_btn.set_active(self.repeat_mode == "album")
+        self.repeat_track_btn.set_active(self.repeat_mode == "track")
+        self.shuffle_btn.set_active(self.shuffle_enabled)
+        self.vol_scale.set_value(self.settings.get_double("volume"))
+        self.play_btn.set_icon_name("media-playback-pause-symbolic" if self.player.is_playing else "media-playback-start-symbolic")
+        track = self.player.current_track
+        if track is None and self.active_track_path:
+            track = self._tracks_by_path().get(self.active_track_path)
+        if track is not None:
+            self.active_track_path = track.path
+            self._update_now_playing_card(track)
+        else:
+            self._update_now_playing_badge()
+        self._update_time_labels()
+        if self._last_dur > 0:
+            self.scrub_scale.set_range(0, self._last_dur)
+            self.scrub_scale.set_value(self._last_pos)
+        self._update_playing_highlight_in_model()
+
+    def open_mini_player(self):
+        if self._switching_to_mini_player:
+            return
+        app = self.get_application()
+        if app is None:
+            return
+        self._switching_to_mini_player = True
+        for sid in (self._sig_state, self._sig_pos, self._sig_end):
+            if sid:
+                try:
+                    self.player.disconnect(sid)
+                except Exception:
+                    pass
+        self._sig_state = 0
+        self._sig_pos = 0
+        self._sig_end = 0
+
+        mini = MiniPlayerWindow(
+            application=app,
+            player=self.player,
+            tracks=self.tracks,
+            queue=self.queue,
+            queue_index=self.queue_index,
+            active_track_path=self.active_track_path,
+            playlists=self.playlists,
+            repeat_mode=self.repeat_mode,
+            shuffle_enabled=self.shuffle_enabled,
+            show_remaining_time=self.show_remaining_time,
+            last_pos=self._last_pos,
+            last_dur=self._last_dur,
+        )
+        mini.present()
+        self.close()
+
+    def _setup_drag_and_drop(self):
+        drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop_target.connect("drop", self._on_files_dropped)
+        self.content_stack.add_controller(drop_target)
+
+    def _collect_dropped_paths(self, value) -> List[str]:
+        paths: List[str] = []
+        if value is None:
+            return paths
+        files = getattr(value, "get_files", lambda: None)()
+        if files is not None:
+            for f in files:
+                p = f.get_path() if hasattr(f, "get_path") else None
+                if p:
+                    paths.append(p)
+        elif isinstance(value, (list, tuple)):
+            for f in value:
+                p = f.get_path() if hasattr(f, "get_path") else (str(f) if f else None)
+                if p:
+                    paths.append(p)
+        return paths
+
+    def _on_files_dropped(self, _target, value, _x: float, _y: float) -> bool:
+        paths = self._collect_dropped_paths(value)
+        if not paths:
+            return False
+        self.import_paths(paths, persist=True, background=True)
+        return True
+
+    def _setup_context_menus(self):
+        self._item_ctx_menu = Gio.Menu()
+        self._item_ctx_menu.append("Remove from Library", "win.remove-from-library")
+        self._item_ctx_menu.append("Clear Library", "win.clear-library")
+        self._item_ctx_popover = Gtk.PopoverMenu.new_from_model(self._item_ctx_menu)
+        self._item_ctx_popover.set_has_arrow(False)
+
+        self._item_ctx_popover.set_parent(self.content_stack)
+
+        for widget in (self.column_view, self.album_grid_view, self.artist_list_view, self.album_detail_listbox):
+            gesture = Gtk.GestureClick.new()
+            gesture.set_button(Gdk.BUTTON_SECONDARY)
+            gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            gesture.connect("pressed", self._on_item_right_click, widget)
+            widget.add_controller(gesture)
+
+    def _on_item_right_click(self, gesture, _n_press, x: float, y: float, source_widget: Gtk.Widget):
+        if source_widget is self.column_view and y <= 36:
+            return
+        if source_widget in (self.album_grid_view, self.artist_list_view):
+            sel_model = (
+                self.album_grid_selection
+                if source_widget is self.album_grid_view
+                else self.artist_list_selection
+            )
+            picked = source_widget.pick(x, y, Gtk.PickFlags.DEFAULT)
+            w = picked
+            while w is not None and w is not source_widget:
+                parent = w.get_parent()
+                if parent is source_widget:
+                    child = source_widget.get_first_child()
+                    i = 0
+                    while child is not None:
+                        if child is w:
+                            if not sel_model.is_selected(i):
+                                sel_model.select_item(i, True)
+                            break
+                        child = child.get_next_sibling()
+                        i += 1
+                    break
+                w = parent
+        elif source_widget is self.album_detail_listbox:
+            row = self.album_detail_listbox.get_row_at_y(int(y))
+            if row is not None and row not in self.album_detail_listbox.get_selected_rows():
+                self.album_detail_listbox.unselect_all()
+                self.album_detail_listbox.select_row(row)
+
+        pt = Graphene.Point()
+        pt.x = x
+        pt.y = y
+        ok, out_pt = source_widget.compute_point(self.content_stack, pt)
+        if ok:
+            sx, sy = out_pt.x, out_pt.y
+        else:
+            sx, sy = x, y
+        rect = Gdk.Rectangle()
+        rect.x = int(sx)
+        rect.y = int(sy)
+        rect.width = 1
+        rect.height = 1
+        self._item_ctx_popover.set_pointing_to(rect)
+        self._item_ctx_popover.popup()
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def _update_library_menu_sensitivity(self):
+        has_tracks = bool(self.tracks)
+        if hasattr(self, "_remove_lib_act"):
+            self._remove_lib_act.set_enabled(has_tracks)
+        if hasattr(self, "_clear_lib_act"):
+            self._clear_lib_act.set_enabled(has_tracks)
+
+    def _selected_album_grid_items(self) -> List[AlbumGridItem]:
+        if self.content_stack.get_visible_child_name() != "album_grid":
+            return []
+        items: List[AlbumGridItem] = []
+        bitset = self.album_grid_selection.get_selection()
+        if bitset is None or bitset.is_empty():
+            return items
+        n_items = self.album_grid_model.get_n_items()
+        for idx in range(bitset.get_size()):
+            pos = bitset.get_nth(idx)
+            if 0 <= pos < n_items:
+                item = self.album_grid_model.get_item(pos)
+                if item is not None:
+                    items.append(item)
+        return items
+
+    def _selected_album_grid_item(self) -> Optional[AlbumGridItem]:
+        items = self._selected_album_grid_items()
+        return items[0] if items else None
+
+    def _selected_album_detail_tracks(self) -> List[Track]:
+        if self.content_stack.get_visible_child_name() != "album_detail":
+            return []
+        tracks: List[Track] = []
+        for row in self.album_detail_listbox.get_selected_rows():
+            idx = getattr(row, "track_index", -1)
+            if 0 <= idx < len(self._displayed_tracks):
+                tracks.append(self._displayed_tracks[idx])
+        return tracks
+
+    def _selected_album_detail_track(self) -> Optional[Track]:
+        tracks = self._selected_album_detail_tracks()
+        return tracks[0] if tracks else None
+
+    def _select_all_in_current_view(self):
+        view = self.content_stack.get_visible_child_name()
+        if view == "album_grid":
+            n = self.album_grid_model.get_n_items()
+            if n > 0:
+                self.album_grid_selection.select_all()
+        elif view == "artist_list":
+            n = self.artist_list_model.get_n_items()
+            if n > 0:
+                self.artist_list_selection.select_all()
+        elif view == "album_detail":
+            self.album_detail_listbox.select_all()
+        else:
+            n = self.model.get_n_items()
+            if n > 0:
+                self.selection_model.select_all()
+
+    def _selected_artist_list_items(self) -> List[ArtistListItem]:
+        if self.content_stack.get_visible_child_name() != "artist_list":
+            return []
+        items: List[ArtistListItem] = []
+        bitset = self.artist_list_selection.get_selection()
+        if bitset is None or bitset.is_empty():
+            return items
+        n_items = self.artist_list_model.get_n_items()
+        for idx in range(bitset.get_size()):
+            pos = bitset.get_nth(idx)
+            if 0 <= pos < n_items:
+                item = self.artist_list_model.get_item(pos)
+                if item is not None:
+                    items.append(item)
+        return items
+
+    def _remove_selected_from_library(self):
+        artist_items = self._selected_artist_list_items()
+        if artist_items:
+            selected_artists = {a.artist for a in artist_items}
+            paths_to_remove = {
+                t.path for t in self.tracks
+                if t.artist in selected_artists
+            }
+            if paths_to_remove:
+                self._remove_paths_from_library(paths_to_remove)
+            return
+
+        album_items = self._selected_album_grid_items()
+        if album_items:
+            paths_to_remove: Set[str] = set()
+            for album_item in album_items:
+                if album_item.tracks:
+                    paths_to_remove.update(t.path for t in album_item.tracks)
+                else:
+                    paths_to_remove.update(
+                        t.path for t in self.tracks
+                        if t.artist == album_item.artist and t.album == album_item.album
+                    )
+            if paths_to_remove:
+                self._remove_paths_from_library(paths_to_remove)
+            return
+
+        detail_tracks = self._selected_album_detail_tracks()
+        if detail_tracks:
+            self._remove_paths_from_library({t.path for t in detail_tracks})
+            return
+
+        selected_tracks = self._get_selected_tracks()
+        if selected_tracks:
+            self._remove_paths_from_library({t.path for t in selected_tracks})
+
+    def _remove_paths_from_library(self, paths_to_remove: Set[str]):
+        if not paths_to_remove:
+            return
+        with self._scan_lock:
+            self.tracks = [t for t in self.tracks if t.path not in paths_to_remove]
+            self._track_path_set = {t.path for t in self.tracks}
+            populate_album_track_totals(self.tracks)
+
+        self.queue = [t for t in self.queue if t.path not in paths_to_remove]
+        if self.active_track_path in paths_to_remove:
+            self.player.stop()
+            self.active_track_path = None
+            self.np_title_lbl.set_label("No Track Playing")
+            self.np_sub_lbl.set_label("Select an MP3 to start listening")
+            self.np_picture.set_paintable(None)
+            self.np_fallback_icon.set_visible(True)
+            self.np_status_badge.set_visible(False)
+
+        changed_pl = False
+        for name, plist in self.playlists.items():
+            filtered = [p for p in plist if p not in paths_to_remove]
+            if len(filtered) != len(plist):
+                self.playlists[name] = filtered
+                changed_pl = True
+        if changed_pl:
+            self._save_playlists_now()
+
+        self._save_library_cache_now()
+        clear_texture_cache()
+        self._refresh_view()
+
+    def _save_library_cache_now(self):
+        cache = {}
+        with self._scan_lock:
+            tracks_snapshot = list(self.tracks)
+        for t in tracks_snapshot:
+            try:
+                st = os.stat(t.path)
+                cache[t.path] = t.to_cache_list(st.st_mtime_ns, st.st_size)
+            except Exception:
+                pass
+        save_metadata_cache(cache)
+
+    def _prompt_clear_library(self):
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Clear Library?",
+            body="This removes all scanned tracks from the library and clears the metadata cache. Your audio files on disk are not deleted.",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("clear", "Clear Library")
+        dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+
+        def _on_resp(_d, resp_id: str):
+            if resp_id == "clear":
+                self._clear_library_now()
+
+        dialog.connect("response", _on_resp)
+        dialog.present()
+
+    def _clear_library_now(self):
+        self.player.stop()
+        with self._scan_lock:
+            self.tracks.clear()
+            self._track_path_set.clear()
+        self.queue.clear()
+        self.queue_index = -1
+        self.active_track_path = None
+        self._displayed_tracks.clear()
+        set_library_cleared(True)
+        self.settings.set_strv("music-folders", [])
+        clear_metadata_cache()
+        clear_texture_cache()
+        self.np_title_lbl.set_label("No Track Playing")
+        self.np_sub_lbl.set_label("Select an MP3 to start listening")
+        self.np_picture.set_paintable(None)
+        self.np_fallback_icon.set_visible(True)
+        self.np_status_badge.set_visible(False)
+        self._refresh_view()
+
     def _on_close_request(self, *_args):
         w, h = self.get_default_size()
         self.settings.set_int("window-width", w)
         self.settings.set_int("window-height", h)
         self._save_column_state()
-        self.player.stop()
+        if not self._switching_to_mini_player:
+            self.player.stop()
         clear_texture_cache()
         return False

@@ -13,17 +13,25 @@ class MoobiusApplication(Adw.Application):
             flags=Gio.ApplicationFlags.HANDLES_OPEN,
         )
         self.version = version
+        self._quitting = False
         self._create_actions()
 
     def _create_actions(self):
         quit_action = Gio.SimpleAction.new("quit", None)
-        quit_action.connect("activate", lambda *_: self.quit())
+        quit_action.connect("activate", self._on_quit)
         self.add_action(quit_action)
         self.set_accels_for_action("app.quit", ["<Primary>q"])
 
         about_action = Gio.SimpleAction.new("about", None)
         about_action.connect("activate", self._on_about)
         self.add_action(about_action)
+
+    def _on_quit(self, *_args):
+        self._quitting = True
+        for win in list(self.get_windows()):
+            if hasattr(win, "_quitting_app"):
+                win._quitting_app = True
+        self.quit()
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -47,19 +55,18 @@ class MoobiusApplication(Adw.Application):
         self.do_activate()
         win = self.props.active_window
         paths = [f.get_path() for f in files if f.get_path()]
-        if paths and win:
+        if paths and win and hasattr(win, "import_paths"):
             win.import_paths(paths)
 
     def _on_about(self, *_args):
         dialog = Adw.AboutDialog(
             application_name="Moobius",
             application_icon="io.github.moobius.Player",
-            developer_name="Moobius",
-            # version=self.version,
-            version="2.1.0",
-            developers=["Moobian"],
-            copyright="© 2026 Moobian",
-            comments="A Nautilus-inspired offline music player for GNOME.",
+            developer_name="Moobian",
+            website="https://github.com/moobian/moobius-native",
+            issue_url="https://github.com/moobian/moobius-native/issues",
+            version="3.2.0.3",
+            comments="Music with a GNOME Files-inspired interface.",
             license_type=Gtk.License.GPL_3_0,
         )
         dialog.present(self.props.active_window)

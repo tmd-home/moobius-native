@@ -154,9 +154,9 @@ columnview header button:hover {
 }
 
 .transport-mode-btn {
-  min-height: 28px;
-  min-width: 28px;
-  padding: 2px 6px;
+  min-height: 26px;
+  min-width: 24px;
+  padding: 2px 3px;
   border-radius: 6px;
 }
 
@@ -174,8 +174,10 @@ columnview header button:hover {
 
 scale.track-scrub-scale trough,
 scale.volume-control-scale trough,
+scale.crossfade-control-scale trough,
 scale.track-scrub-scale trough highlight,
-scale.volume-control-scale trough highlight {
+scale.volume-control-scale trough highlight,
+scale.crossfade-control-scale trough highlight {
   min-height: 3px;
 }
 
@@ -185,7 +187,8 @@ scale.track-scrub-scale slider {
   margin: -5px -2px;
 }
 
-scale.volume-control-scale slider {
+scale.volume-control-scale slider,
+scale.crossfade-control-scale slider {
   min-width: 13px;
   min-height: 13px;
   margin: -5px -2px;
@@ -276,4 +279,69 @@ scale.volume-control-scale slider {
   font-weight: 600;
 }
 
+/* Mini Player Window */
+.mini-player-window {
+  background-color: var(--window-bg-color, @window_bg_color);
+  color: var(--window-fg-color, @window_fg_color);
+  min-height: 100px;
+  min-width: 500px;
+}
 
+.mini-player-body {
+  padding: 12px 12px 8px 12px;
+}
+
+.mini-player-bottom-row {
+  min-height: 24px;
+}
+
+.mini-player-scale {
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.mini-player-controls-pane {
+  padding-right: 2px;
+}
+
+.mini-player-transport-btn {
+  min-height: 24px;
+  min-width: 24px;
+  padding: 1px;
+}
+
+.mini-player-play-btn {
+  min-height: 28px;
+  min-width: 28px;
+  padding: 1px;
+}
+
+.mini-player-vol-scale {
+  min-width: 72px;
+}
+
+.mini-player-mode-btn {
+  min-height: 22px;
+  min-width: 22px;
+  padding: 1px 3px;
+}
+
+.mini-player-rolling-text {
+  font-size: 0.98em;
+  font-weight: 600;
+}
+
+.mini-player-close-btn {
+  min-width: 18px;
+  min-height: 18px;
+  padding: 2px;
+  color: var(--window-fg-color, @window_fg_color);
+  opacity: 0.7;
+}
+
+.mini-player-close-btn:hover {
+  opacity: 1.0;
+  background-color: alpha(currentColor, 0.12);
+}
