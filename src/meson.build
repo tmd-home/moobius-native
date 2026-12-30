@@ -18,6 +18,7 @@ moobius_sources = [
   'window.py',
   'library.py',
   'player.py',
+  'mpris.py',
 ]
 
 install_data(

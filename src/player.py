@@ -2,6 +2,7 @@ from gi.repository import GObject, Gst, GLib
 from typing import Optional
 import time
 from .library import Track
+from .mpris import MprisExporter
 
 
 class AudioPlayer(GObject.Object):
@@ -9,6 +10,7 @@ class AudioPlayer(GObject.Object):
         "state-changed": (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
         "position-updated": (GObject.SignalFlags.RUN_FIRST, None, (float, float)),
         "track-ended": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        "track-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self):
@@ -25,6 +27,7 @@ class AudioPlayer(GObject.Object):
         self.current_track: Optional[Track] = None
         self._poll_id = 0
         self._last_sec = -1
+        self.mpris = MprisExporter(self)
 
     def _create_playbin(self):
         self._playbin_counter += 1
@@ -75,6 +78,7 @@ class AudioPlayer(GObject.Object):
         self.playbin.set_property("uri", uri)
         self.playbin.set_property("volume", self.master_volume)
         self.play()
+        self.emit("track-changed")
 
     def crossfade_to(self, track: Track, duration: float):
         if duration <= 0 or not self.is_playing or self.current_track is None:
@@ -101,6 +105,7 @@ class AudioPlayer(GObject.Object):
         self.is_playing = True
         self._start_polling()
         self.emit("state-changed", True)
+        self.emit("track-changed")
 
         self._fade_start_time = time.monotonic()
         self._fade_duration = float(duration)
@@ -168,6 +173,12 @@ class AudioPlayer(GObject.Object):
         self.master_volume = clamped
         if self._fade_playbin is None:
             self.playbin.set_property("volume", clamped)
+
+    def get_position_seconds(self) -> float:
+        if self.playbin is None or self.current_track is None:
+            return 0.0
+        ok, pos_ns = self.playbin.query_position(Gst.Format.TIME)
+        return (pos_ns / Gst.SECOND) if ok else 0.0
 
     def _start_polling(self):
         if self._poll_id == 0:

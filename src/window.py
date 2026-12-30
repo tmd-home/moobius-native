@@ -464,6 +464,7 @@ class MiniPlayerWindow(Gtk.Window):
 
         self._update_time_labels()
         self._sync_left_third_width()
+        self._setup_mpris()
 
     def _on_realize_constraints(self, *_args):
         surface = self.get_surface()
@@ -486,6 +487,36 @@ class MiniPlayerWindow(Gtk.Window):
             w = self.get_default_size()[0]
         left_w = max(112, min(140, int(w * 0.23)))
         self.left_pane.set_size_request(left_w, -1)
+
+    def _setup_mpris(self):
+        mpris = self.player.mpris
+        mpris.raise_handler = self.present
+        mpris.quit_handler = self._on_mpris_quit
+        mpris.next_handler = self.play_next
+        mpris.previous_handler = self.play_previous
+        mpris.can_go_next_handler = lambda: bool(self.queue)
+        mpris.can_go_previous_handler = lambda: bool(self.queue)
+        mpris.loop_status_getter = self._get_mpris_loop_status
+        mpris.loop_status_setter = self._set_mpris_loop_status
+        mpris.shuffle_getter = lambda: self.shuffle_enabled
+        mpris.shuffle_setter = lambda enabled: self.shuffle_btn.set_active(enabled)
+
+    def _on_mpris_quit(self):
+        app = self.get_application()
+        if app is not None:
+            app._on_quit()
+
+    def _get_mpris_loop_status(self) -> str:
+        return {"off": "None", "album": "Playlist", "track": "Track"}.get(self.repeat_mode, "None")
+
+    def _set_mpris_loop_status(self, status: str):
+        if status == "Track":
+            self.repeat_track_btn.set_active(True)
+        elif status == "Playlist":
+            self.repeat_album_btn.set_active(True)
+        else:
+            self.repeat_track_btn.set_active(False)
+            self.repeat_album_btn.set_active(False)
 
     def _on_width_changed(self, *_args):
         w = self.get_default_size()[0]
@@ -734,6 +765,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if not self.tracks:
             GLib.idle_add(self._schedule_initial_library_load)
         self.connect("close-request", self._on_close_request)
+        self._setup_mpris()
 
     def _build_columns_menu_model(self) -> Gio.Menu:
         menu = Gio.Menu()
@@ -2837,6 +2869,36 @@ class MoobiusWindow(Adw.ApplicationWindow):
             self.scrub_scale.set_range(0, self._last_dur)
             self.scrub_scale.set_value(self._last_pos)
         self._update_playing_highlight_in_model()
+
+    def _setup_mpris(self):
+        mpris = self.player.mpris
+        mpris.raise_handler = self.present
+        mpris.quit_handler = self._on_mpris_quit
+        mpris.next_handler = self.play_next
+        mpris.previous_handler = self.play_previous
+        mpris.can_go_next_handler = lambda: bool(self.queue)
+        mpris.can_go_previous_handler = lambda: bool(self.queue)
+        mpris.loop_status_getter = self._get_mpris_loop_status
+        mpris.loop_status_setter = self._set_mpris_loop_status
+        mpris.shuffle_getter = lambda: self.shuffle_enabled
+        mpris.shuffle_setter = lambda enabled: self.shuffle_btn.set_active(enabled)
+
+    def _on_mpris_quit(self):
+        app = self.get_application()
+        if app is not None:
+            app._on_quit()
+
+    def _get_mpris_loop_status(self) -> str:
+        return {"off": "None", "album": "Playlist", "track": "Track"}.get(self.repeat_mode, "None")
+
+    def _set_mpris_loop_status(self, status: str):
+        if status == "Track":
+            self.repeat_track_btn.set_active(True)
+        elif status == "Playlist":
+            self.repeat_album_btn.set_active(True)
+        else:
+            self.repeat_track_btn.set_active(False)
+            self.repeat_album_btn.set_active(False)
 
     def open_mini_player(self):
         if self._switching_to_mini_player:
